@@ -39,6 +39,13 @@
       assert(canAccessModule('COUNTER', 'pawn') === false, 'Counter is strictly blocked from Pawn module');
       assert(canAccessModule('ACCOUNTANT', 'gst-accounts') === true && canAccessModule('ACCOUNTANT', 'pawn') === false, 'Accountant sees GST books only');
       assert(canAccessModule('ADMIN', 'pawn') === true && canAccessModule('ADMIN', 'ledger') === true, 'Admin unlocks all modules');
+// 1b. Delegate Accountant (PIN 3333) Granular Permission Checks
+      const delegateLogin = await loginWithPin('3333');
+      assert(delegateLogin.valid && delegateLogin.role === 'DELEGATE_ACCOUNTANT', 'Delegate Accountant PIN 3333 authenticates');
+      assert(canAccessModule('DELEGATE_ACCOUNTANT', 'ledger') === true, 'Delegate Accountant can access consolidated Khata Ledger');
+      assert(canAccessModule('DELEGATE_ACCOUNTANT', 'pawn') === false, 'Delegate Accountant is blocked from Pawn when disabled');
+      assert(canAccessModule('DELEGATE_ACCOUNTANT', 'pawn', ['ledger', 'pawn']) === true, 'Delegate Accountant unlocks Pawn when Admin grants permission');
+      assert(canAccessModule('DELEGATE_ACCOUNTANT', 'settings', ['*']) === false, 'Delegate Accountant is always blocked from Admin Settings/PINs');
 
       // 2. IndexedDB Safe Catalog Cache
       await cacheSafeCatalog([{ id: 101, model_name: '1+NORD CE3 LITE', price_trade_b: 1200, stock_qty: 4 }]);

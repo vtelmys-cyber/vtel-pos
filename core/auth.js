@@ -3,32 +3,42 @@ import { ROLE_PERMISSIONS } from '../config/defaults.js';
 
 const SESSION_KEY = 'vtel_active_session';
 
-export async function loginWithPin(pin, offlineFallbackPins = { '1111': 'COUNTER', '2222': 'ACCOUNTANT', '1234': 'ADMIN' }) {
+const DEFAULT_DELEGATE_PERMS = ['pos', 'stock', 'purchase', 'ledger', 'gst-register', 'gst-accounts', 'service'];
+
+const OFFLINE_FALLBACKS = {
+  '1111': { role: 'COUNTER', permissions: ROLE_PERMISSIONS.COUNTER },
+  '2222': { role: 'ACCOUNTANT', permissions: ROLE_PERMISSIONS.ACCOUNTANT },
+  '3333': { role: 'DELEGATE_ACCOUNTANT', permissions: DEFAULT_DELEGATE_PERMS },
+  '1234': { role: 'ADMIN', permissions: ['*'] }
+};
+
+export async function loginWithPin(pin) {
   const cleanPin = String(pin || '').trim();
-  if (!cleanPin) return { valid: false, role: null };
+  if (!cleanPin) return { valid: false, role: null, permissions: [] };
 
   // Prefer server-side RPC verification when online
   if (supabase && isConfigured() && navigator.onLine) {
     const { data, error } = await supabase.rpc('verify_role_pin', { p_pin: cleanPin });
     if (!error && data && data.valid) {
-      const session = { role: data.role, loginAt: Date.now() };
+      const perms = Array.isArray(data.permissions) ? data.permissions : (ROLE_PERMISSIONS[data.role] || []);
+      const session = { role: data.role, permissions: perms, loginAt: Date.now() };
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      return { valid: true, role: data.role };
+      return { valid: true, role: data.role, permissions: perms };
     }
     if (!error && data && !data.valid) {
-      return { valid: false, role: null };
+      return { valid: false, role: null, permissions: [] };
     }
   }
 
   // Offline / local fallback verification
-  const fallbackRole = offlineFallbackPins[cleanPin] || null;
-  if (fallbackRole) {
-    const session = { role: fallbackRole, loginAt: Date.now(), offline: true };
+  const fallback = OFFLINE_FALLBACKS[cleanPin] || null;
+  if (fallback) {
+    const session = { role: fallback.role, permissions: fallback.permissions, loginAt: Date.now(), offline: true };
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    return { valid: true, role: fallbackRole };
+    return { valid: true, role: fallback.role, permissions: fallback.permissions };
   }
 
-  return { valid: false, role: null };
+  return { valid: false, role: null, permissions: [] };
 }
 
 export function getSession() {
@@ -40,9 +50,20 @@ export function getSession() {
   }
 }
 
-export function canAccessModule(role, moduleName) {
-  if (!role || !ROLE_PERMISSIONS[role]) return false;
-  return ROLE_PERMISSIONS[role].includes(moduleName);
+export function canAccessModule(role, moduleName, customPermissions = null) {
+  if (!role) return false;
+  if (role === 'ADMIN') return true;
+
+  // Settings & PIN management are strictly Super Admin only
+  if (moduleName === 'settings') return false;
+
+  if (role === 'DELEGATE_ACCOUNTANT') {
+    const session = getSession();
+    const perms = customPermissions || (session?.role === 'DELEGATE_ACCOUNTANT' ? session.permissions : DEFAULT_DELEGATE_PERMS);
+    return perms.includes(moduleName);
+  }
+
+  return Array.isArray(ROLE_PERMISSIONS[role]) && ROLE_PERMISSIONS[role].includes(moduleName);
 }
 
 export function logout() {
