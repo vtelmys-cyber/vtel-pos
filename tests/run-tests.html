@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>VTEL POS — Automated QA Test Runner</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; }
+    .pass { color: #4ade80; font-weight: 600; }
+    .fail { color: #f87171; font-weight: 700; }
+    li { margin: 8px 0; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <h2>VTEL POS — Milestone 2 Automated QA Suite</h2>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { canAccessModule, loginWithPin, logout } from '../core/auth.js';
+    import { cacheSafeCatalog, getCachedCatalog, queueOfflineSale, getPendingOutbox, flushOutbox } from '../core/outbox.js';
+    import { initBarcodeScanner } from '../core/scanner.js';
+
+    const list = document.getElementById('results');
+    const assert = (cond, msg) => {
+      const li = document.createElement('li');
+      li.className = cond ? 'pass' : 'fail';
+      li.textContent = `${cond ? 'PASS' : 'FAIL'}: ${msg}`;
+      list.appendChild(li);
+      if (!cond) throw new Error(msg);
+    };
+
+    async function runMilestone2Tests() {
+      // 1. Role Isolation & Zero-Leak Permission Checks
+      logout();
+      const counterLogin = await loginWithPin('1111');
+      assert(counterLogin.valid && counterLogin.role === 'COUNTER', 'Counter PIN 1111 authenticates as COUNTER');
+      assert(canAccessModule('COUNTER', 'pos') === true, 'Counter can access POS');
+      assert(canAccessModule('COUNTER', 'gst-register') === true, 'Counter can access Saved GST Register');
+      assert(canAccessModule('COUNTER', 'ledger') === false, 'Counter is strictly blocked from Khata Ledger');
+      assert(canAccessModule('COUNTER', 'pawn') === false, 'Counter is strictly blocked from Pawn module');
+      assert(canAccessModule('ACCOUNTANT', 'gst-accounts') === true && canAccessModule('ACCOUNTANT', 'pawn') === false, 'Accountant sees GST books only');
+      assert(canAccessModule('ADMIN', 'pawn') === true && canAccessModule('ADMIN', 'ledger') === true, 'Admin unlocks all modules');
+
+      // 2. IndexedDB Safe Catalog Cache
+      await cacheSafeCatalog([{ id: 101, model_name: '1+NORD CE3 LITE', price_trade_b: 1200, stock_qty: 4 }]);
+      const cached = await getCachedCatalog();
+      assert(cached.length === 1 && cached[0].id === 101, 'IndexedDB caches and retrieves staff-safe catalog offline');
+
+      // 3. Offline Outbox Queue + Idempotent Flush
+      const queued = await queueOfflineSale({ p_customer_id: 1, p_cash_paid: 1200, p_items: [] });
+      assert(Boolean(queued.client_txn_uuid), 'Offline sale generates unique client_txn_uuid');
+      const beforeFlush = await getPendingOutbox();
+      assert(beforeFlush.some(x => x.client_txn_uuid === queued.client_txn_uuid), 'Offline sale persists in IndexedDB outbox');
+
+      const syncRes = await flushOutbox(async () => ({ success: true }));
+      assert(syncRes.synced >= 1 && syncRes.failed === 0, 'Outbox flushes queued offline bills cleanly on reconnect');
+
+      // 4. USB HID Barcode Scanner Sniffer (<45ms burst)
+      let scannedCode = '';
+      const cleanup = initBarcodeScanner((code) => { scannedCode = code; }, 50);
+      for (const ch of ['B', 'A', 'R', '9', '9', 'Enter']) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ch }));
+      }
+      cleanup();
+      assert(scannedCode === 'BAR99', 'USB barcode scanner sniffer captures rapid keystroke bursts ending in Enter');
+    }
+
+    runMilestone2Tests().catch(console.error);
+  </script>
+</body>
+</html>
