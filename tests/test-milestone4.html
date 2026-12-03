@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>VTEL POS — Milestone 4 Automated QA Suite</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; }
+    .pass { color: #4ade80; font-weight: 600; }
+    .fail { color: #f87171; font-weight: 700; }
+    li { margin: 8px 0; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <h2>VTEL POS — Milestone 4 Automated QA Suite (Reconciliation, Dual-Mode Receipts, WhatsApp & JVs)</h2>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { buildMultiSupplierReconcileBatches } from '../modules/purchase.js';
+    import { buildCustomerReceiptPayload, buildWhatsAppReminderLink, validateJournalLines } from '../modules/ledger.js';
+
+    const list = document.getElementById('results');
+    const assert = (cond, msg) => {
+      const li = document.createElement('li');
+      li.className = cond ? 'pass' : 'fail';
+      li.textContent = `${cond ? 'PASS' : 'FAIL'}: ${msg}`;
+      list.appendChild(li);
+      if (!cond) throw new Error(msg);
+    };
+
+    async function runMilestone4Tests() {
+      // 1. Multi-Supplier Negative-Stock Reconciliation Grouping
+      const rows = [
+        { supplier_id: 10, supplier_bill_no: 'INV-A1', is_official_gst: false, product_id: 101, qty: 2, purchase_rate: 850 },
+        { supplier_id: 10, supplier_bill_no: 'INV-A1', is_official_gst: false, product_id: 102, qty: 1, purchase_rate: 600 },
+        { supplier_id: 20, supplier_bill_no: 'GST-99', is_official_gst: true, product_id: 103, qty: 3, purchase_rate: 1100 }
+      ];
+      const batches = buildMultiSupplierReconcileBatches(rows);
+      assert(batches.length === 2 && batches[0].items.length === 2 && batches[1].items.length === 1, 'Negative-stock reconciliation groups items into separate Purchase Invoices per supplier');
+
+      // 2. Dual-Mode Customer Receipts (ON_ACCOUNT vs INVOICE_WISE)
+      const onAcc = buildCustomerReceiptPayload({ customerId: 5, mode: 'ON_ACCOUNT', cashAmount: 2000, waiverAmount: 100 });
+      assert(onAcc.p_mode === 'ON_ACCOUNT' && onAcc.p_cash_amount === 2000, 'On-Account receipt payload builds cleanly');
+
+      const invWise = buildCustomerReceiptPayload({
+        customerId: 5,
+        mode: 'INVOICE_WISE',
+        upiAmount: 1500,
+        allocations: [{ invoice_id: 41, amount: 1000 }, { invoice_id: 42, amount: 500 }]
+      });
+      assert(invWise.p_mode === 'INVOICE_WISE' && invWise.p_allocations.length === 2, 'Invoice-Wise receipt validates and maps invoice allocations');
+
+      let overAllocRejected = false;
+      try {
+        buildCustomerReceiptPayload({
+          customerId: 5,
+          mode: 'INVOICE_WISE',
+          upiAmount: 1000,
+          allocations: [{ invoice_id: 41, amount: 1200 }]
+        });
+      } catch {
+        overAllocRejected = true;
+      }
+      assert(overAllocRejected, 'Invoice-Wise receipt rejects allocations exceeding total received');
+
+      // 3. WhatsApp Collection Link & 24-Hour Cooldown
+      const waFresh = buildWhatsAppReminderLink({ shop_name: 'FixTech', phone: '9886212848', current_balance: 4500, last_wa_reminder_at: null });
+      assert(waFresh.url.includes('https://wa.me/919886212848') && waFresh.cooldownActive === false, 'WhatsApp reminder generates 91-prefixed deep link without cooldown');
+
+      const waRecent = buildWhatsAppReminderLink({ shop_name: 'FixTech', phone: '9886212848', current_balance: 4500, last_wa_reminder_at: new Date().toISOString() });
+      assert(waRecent.cooldownActive === true, 'WhatsApp reminder flags 24-hour cooldown when recently sent');
+
+      // 4. Double-Entry Journal Voucher Balance Guardrail
+      const jvValid = validateJournalLines([
+        { account: 'Shop Rent Expense', group_name: 'EXPENSE', dr: 8000, cr: 0 },
+        { account: 'Bank / UPI Account', group_name: 'ASSET', dr: 0, cr: 8000 }
+      ]);
+      assert(jvValid.totalAmount === 8000, 'Balanced Double-Entry Journal Voucher passes validation');
+
+      let unbalancedRejected = false;
+      try {
+        validateJournalLines([
+          { account: 'Shop Rent Expense', dr: 8000, cr: 0 },
+          { account: 'Cash Drawer', dr: 0, cr: 7500 }
+        ]);
+      } catch {
+        unbalancedRejected = true;
+      }
+      assert(unbalancedRejected, 'Unbalanced Double-Entry Journal Voucher is rejected before DB call');
+    }
+
+    runMilestone4Tests().catch(console.error);
+  </script>
+</body>
+</html>
