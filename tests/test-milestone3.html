@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>VTEL POS — Milestone 3 Automated QA Suite</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; }
+    .pass { color: #4ade80; font-weight: 600; }
+    .fail { color: #f87171; font-weight: 700; }
+    li { margin: 8px 0; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <h2>VTEL POS — Milestone 3 Automated QA Suite (POS, Waterfall, Discounts & Zero-Leak Prints)</h2>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { groupUnifiedCatalog, selectWaterfallSku } from '../modules/stock.js';
+    import { PosCartEngine } from '../modules/pos.js';
+    import { buildCounterMemoHtml } from '../prints/thermal-80mm.js';
+
+    const list = document.getElementById('results');
+    const assert = (cond, msg) => {
+      const li = document.createElement('li');
+      li.className = cond ? 'pass' : 'fail';
+      li.textContent = `${cond ? 'PASS' : 'FAIL'}: ${msg}`;
+      list.appendChild(li);
+      if (!cond) throw new Error(msg);
+    };
+
+    async function runMilestone3Tests() {
+      const mockCatalog = [
+        { id: 1, sku_barcode: 'B-NONGST', model_name: '1+NORD CE3 LITE/C55 (MEMO)', variant_grade: 'OG', tax_category: 'NON_GST', price_trade_b: 1200, stock_qty: 2 },
+        { id: 2, sku_barcode: 'B-PART', model_name: '1+NORD CE3 LITE/C55 (GST-P)', variant_grade: 'OG', tax_category: 'GST_PARTIAL', price_trade_b: 1200, stock_qty: 5 },
+        { id: 3, sku_barcode: 'B-GST', model_name: '1+NORD CE3 LITE/C55 (GST-F)', variant_grade: 'OG', tax_category: 'GST_FULL', price_trade_b: 1200, stock_qty: 4 }
+      ];
+
+      // 1. Alias Grouping & Unified Card
+      const groups = groupUnifiedCatalog(mockCatalog, 'c55');
+      assert(groups.length === 1 && groups[0].combinedStock === 11, 'Compatible / alias search merges separate tax SKUs into 1 unified card (stock=11)');
+
+      // 2. NON_GST-First Waterfall Routing
+      const pickedDefault = selectWaterfallSku(groups[0].skus, { preferGst: false });
+      assert(pickedDefault.id === 1, 'Default waterfall selects NON_GST SKU first when stock > 0');
+
+      const outOfNonGst = mockCatalog.map((x) => (x.id === 1 ? { ...x, stock_qty: 0 } : x));
+      const pickedFallback = selectWaterfallSku(outOfNonGst, { preferGst: false });
+      assert(pickedFallback.id === 2, 'Waterfall rolls to GST_PARTIAL when NON_GST stock reaches 0');
+
+      const pickedB2b = selectWaterfallSku(groups[0].skus, { preferGst: true });
+      assert(pickedB2b.id === 2, 'B2B GSTIN / NEFT override switches waterfall to GST-first');
+
+      // 3. Cart Engine: Dual Discounts (₹ & %), Negative Stock & Hold/Recall (F6/F7)
+      const cart = new PosCartEngine();
+      cart.setCustomer({ id: 10, shop_name: 'FixTech', phone: '9886212848', customer_type: 'TRADE_B' });
+      cart.addFromUnifiedGroup(groups[0], 2); // 2 x 1200 = 2400
+      cart.updateLineDiscount(0, 'PCT', 10); // -10% = -240 -> 2160
+      cart.invoiceDiscType = 'AMT';
+      cart.invoiceDiscVal = 60; // -60 -> 2100
+      const totals = cart.computeTotals();
+      assert(totals.netPayable === 2100 && totals.totalSavings === 300, 'Dual-mode % line discount and ₹ invoice discount compute exact totals');
+
+      const held = cart.holdCurrentBill();
+      assert(cart.items.length === 0 && Boolean(held.holdId), 'F6 Hold parks cart and clears active counter');
+      assert(cart.restoreHeldBill(held.holdId) && cart.items.length === 1, 'F7 Pick Held restores parked cart');
+
+      // 4. Zero-Leakage 80mm Counter Memo Print Verification
+      const memoHtml = buildCounterMemoHtml({
+        memoNo: 'MEMO-20261203-0001',
+        dateStr: '03-Dec-2026',
+        customerName: 'FixTech',
+        customerPhone: '9886212848',
+        lines: totals.lines,
+        rawSubtotal: totals.rawSubtotal,
+        totalSavings: totals.totalSavings,
+        netPayable: totals.netPayable,
+        paidAmount: 2000
+      });
+      assert(!memoHtml.includes('GSTIN') && !memoHtml.includes('CGST') && !memoHtml.includes('HSN') && !memoHtml.includes('Previous'), '80mm Counter Memo contains zero GSTIN, HSN, tax lines, or previous Khata balance');
+    }
+
+    runMilestone3Tests().catch(console.error);
+  </script>
+</body>
+</html>
