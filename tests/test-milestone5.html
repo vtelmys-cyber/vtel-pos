@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>VTEL POS — Milestone 5 Automated QA Suite</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; }
+    .pass { color: #4ade80; font-weight: 600; }
+    .fail { color: #f87171; font-weight: 700; }
+    li { margin: 8px 0; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <h2>VTEL POS — Milestone 5 Automated QA Suite (GSTR-1 CSV, Trial Balance & P&L, Pawn A5 & Sandbox)</h2>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { generateGstr1Csv, computeFinancialStatements } from '../modules/gst-accounts.js';
+    import { calculatePawnRedemption } from '../modules/service-pawn.js';
+    import { buildPawnReceiptA5Html } from '../prints/thermal-58mm-a5.js';
+
+    const list = document.getElementById('results');
+    const assert = (cond, msg) => {
+      const li = document.createElement('li');
+      li.className = cond ? 'pass' : 'fail';
+      li.textContent = `${cond ? 'PASS' : 'FAIL'}: ${msg}`;
+      list.appendChild(li);
+      if (!cond) throw new Error(msg);
+    };
+
+    async function runMilestone5Tests() {
+      // 1. GSTR-1 CSV Export (Excludes VOID invoices)
+      const csv = generateGstr1Csv([
+        { gst_invoice_no: 'GST/26-27/0001', customer_name: 'FixTech', customer_gstin: '29ABCDE1234F1Z5', gst_grand_total: 1180, taxable_total: 1000, cgst_total: 90, sgst_total: 90, status: 'ACTIVE', created_at: '2026-12-03' },
+        { gst_invoice_no: 'GST/26-27/0002', customer_name: 'Voided', gst_grand_total: 590, status: 'VOID' }
+      ]);
+      assert(csv.includes('GST/26-27/0001') && !csv.includes('GST/26-27/0002'), 'GSTR-1 CSV export includes ACTIVE GST invoices and strips VOID rows');
+
+      // 2. Trial Balance Parity & Net Profit Calculation
+      const fin = computeFinancialStatements({
+        journalLines: [
+          { account_head: 'Cash & Bank', account_group: 'ASSET', debit_amount: 15000, credit_amount: 0 },
+          { account_head: 'Owner Capital', account_group: 'EQUITY', debit_amount: 0, credit_amount: 10000 },
+          { account_head: 'Shop Rent', account_group: 'EXPENSE', debit_amount: 2000, credit_amount: 0 }
+        ],
+        totalSales: 12000,
+        totalPurchases: 5000,
+        closingStockValue: 3000
+      });
+      assert(fin.sumDr === 22000 && fin.sumCr === 22000, 'Trial Balance maintains strict Debit == Credit parity (22000 == 22000)');
+      assert(fin.netProfit === 8000, 'Profit & Loss computes exact Net Profit including closing stock (12000 + 3000 - 5000 - 2000 = 8000)');
+
+      // 3. Isolated Non-GST Pawn Redemption Interest & A5 Print Zero-GST Check
+      const redemption = calculatePawnRedemption({
+        principalAmount: 10000,
+        monthlyInterestRate: 2.0,
+        pledgeDate: '2026-10-01',
+        asOfDate: '2026-12-03'
+      });
+      assert(redemption.billableMonths === 3 && redemption.totalInterest === 600 && redemption.totalPayable === 10600, 'Pawn interest calculator computes monthly accrued interest accurately');
+
+      const pawnHtml = buildPawnReceiptA5Html({
+        ticket_no: 'PWN-2026-0001',
+        pledge_date: '2026-12-03',
+        pledger_name: 'Ramesh',
+        pledger_phone: '9886212848',
+        item_description: 'Gold Ring 22K',
+        gross_weight_grams: 4.5,
+        principal_amount: 10000,
+        monthly_interest_rate: 2.0
+      });
+      assert(pawnHtml.includes('PAWN PLEDGE RECEIPT') && !pawnHtml.includes('GSTIN') && !pawnHtml.includes('CGST'), 'A5 Pawn Receipt renders cleanly with zero GSTIN or tax columns');
+    }
+
+    runMilestone5Tests().catch(console.error);
+  </script>
+</body>
+</html>
