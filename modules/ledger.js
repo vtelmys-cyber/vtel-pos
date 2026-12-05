@@ -1,141 +1,92 @@
 import { supabase, isConfigured } from '../config/supabase.js';
 
-// Pure helper: Validate & structure Dual-Mode Customer Receipt payload
-export function buildCustomerReceiptPayload({
+// --- 1. DUAL-MODE CUSTOMER RECEIPT (OPTIONAL UTR) ---
+export async function submitCustomerReceipt({
   customerId,
-  mode = 'ON_ACCOUNT',
-  cashAmount = 0,
-  upiAmount = 0,
-  neftAmount = 0,
-  neftUtr = '',
-  waiverAmount = 0,
-  allocations = []
+  amountReceived,
+  discountAllowed = 0,
+  paymentMode = 'CASH',
+  utrRef = null,
+  allocationMode = 'ON_ACCOUNT', // 'ON_ACCOUNT' | 'INVOICE_WISE'
+  invoiceId = null,
+  notes = ''
 }) {
-  const totalCredit =
-    Number(cashAmount || 0) +
-    Number(upiAmount || 0) +
-    Number(neftAmount || 0) +
-    Number(waiverAmount || 0);
+  if (!customerId || (Number(amountReceived || 0) <= 0 && Number(discountAllowed || 0) <= 0)) {
+    throw new Error('Customer and a positive receipt or discount amount are required.');
+  }
+  const cleanUtr = String(utrRef || '').trim() || null;
 
-  if (!customerId) throw new Error('Customer is required.');
-  if (totalCredit <= 0) throw new Error('Total receipt/waiver amount must be greater than zero.');
-
-  const cleanAllocs = (allocations || [])
-    .filter((a) => Number(a.amount) > 0)
-    .map((a) => ({ invoice_id: Number(a.invoice_id), amount: Number(a.amount) }));
-
-  if (mode === 'INVOICE_WISE') {
-    const allocatedSum = cleanAllocs.reduce((acc, x) => acc + x.amount, 0);
-    if (cleanAllocs.length === 0) {
-      throw new Error('Select at least one open invoice for Invoice-Wise settlement.');
-    }
-    if (Math.round(allocatedSum * 100) > Math.round(totalCredit * 100)) {
-      throw new Error('Allocated invoice total cannot exceed total payment + waiver received.');
-    }
+  if (!supabase || !isConfigured()) {
+    return {
+      success: true,
+      offlineMock: true,
+      receipt_no: `RCPT-OFFLINE-${Date.now().toString().slice(-4)}`,
+      utr_ref: cleanUtr
+    };
   }
 
-  return {
+  const { data, error } = await supabase.rpc('process_customer_receipt', {
     p_customer_id: Number(customerId),
-    p_mode: mode === 'INVOICE_WISE' ? 'INVOICE_WISE' : 'ON_ACCOUNT',
-    p_cash_amount: Number(cashAmount || 0),
-    p_upi_amount: Number(upiAmount || 0),
-    p_neft_amount: Number(neftAmount || 0),
-    p_neft_utr: String(neftUtr || '').trim() || null,
-    p_waiver_amount: Number(waiverAmount || 0),
-    p_allocations: cleanAllocs
-  };
-}
-
-export async function submitCustomerReceipt(params) {
-  const payload = buildCustomerReceiptPayload(params);
-  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, payload };
-
-  const { data, error } = await supabase.rpc('process_customer_receipt', payload);
-  if (error) throw error;
-  return data;
-}
-
-// Fetch open/partially paid invoices for Invoice-Wise settlement mode
-export async function getOpenInvoicesForCustomer(customerId) {
-  if (!supabase || !isConfigured()) return [];
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('id, invoice_no, net_payable, paid_amount, payment_status, created_at')
-    .eq('customer_id', customerId)
-    .eq('status', 'ACTIVE')
-    .in('payment_status', ['UNPAID', 'PARTIAL'])
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  return (data || []).map((inv) => ({
-    ...inv,
-    balanceDue: Math.round((Number(inv.net_payable) - Number(inv.paid_amount)) * 100) / 100
-  }));
-}
-
-// Unallocated Bank Suspense (NEFT received without knowing customer/invoice yet)
-export async function logUnallocatedNeft({ txnDate, utrRef, senderNote, amount }) {
-  const { data, error } = await supabase
-    .from('bank_suspense')
-    .insert({
-      txn_date: txnDate || new Date().toISOString().slice(0, 10),
-      utr_ref: String(utrRef).trim(),
-      sender_note: senderNote || '',
-      amount: Number(amount),
-      status: 'UNALLOCATED'
-    })
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
-}
-
-export async function claimBankSuspenseEntry({ suspenseId, customerId }) {
-  const { data: entry, error: fetchErr } = await supabase
-    .from('bank_suspense')
-    .select('*')
-    .eq('id', suspenseId)
-    .single();
-  if (fetchErr || !entry) throw fetchErr || new Error('Suspense entry not found.');
-  if (entry.status === 'CLAIMED') throw new Error('This NEFT entry is already claimed.');
-
-  const receiptRes = await submitCustomerReceipt({
-    customerId,
-    mode: 'ON_ACCOUNT',
-    neftAmount: entry.amount,
-    neftUtr: entry.utr_ref
+    p_amount_received: Number(amountReceived || 0),
+    p_discount_allowed: Number(discountAllowed || 0),
+    p_payment_mode: paymentMode,
+    p_utr_ref: cleanUtr,
+    p_allocation_mode: allocationMode,
+    p_invoice_id: invoiceId ? Number(invoiceId) : null,
+    p_notes: notes || ''
   });
-
-  await supabase
-    .from('bank_suspense')
-    .update({ status: 'CLAIMED', claimed_customer_id: customerId })
-    .eq('id', suspenseId);
-
-  return receiptRes;
+  if (error) throw error;
+  return data;
 }
 
-// 1-Click WhatsApp Collection Deep-Link Builder (with 24-hour cooldown check)
-export function buildWhatsAppReminderLink(customer, shopName = 'VTEL Spares & Service') {
-  const phone = String(customer.phone || '').replace(/\D/g, '');
-  const fullPhone = phone.length === 10 ? `91${phone}` : phone;
-  const due = Number(customer.current_balance || 0);
+// --- 2. UNALLOCATED BANK SUSPENSE (OPTIONAL UTR) ---
+export async function logBankSuspense({ amount, utrRef = null, senderHint = '', txnDate = new Date().toISOString().slice(0, 10) }) {
+  if (Number(amount || 0) <= 0) throw new Error('Suspense amount must be greater than zero.');
+  const payload = {
+    amount: Number(amount),
+    utr_ref: String(utrRef || '').trim() || null,
+    sender_hint: String(senderHint || '').trim(),
+    txn_date: txnDate,
+    status: 'UNALLOCATED'
+  };
 
-  const lastSent = customer.last_wa_reminder_at ? new Date(customer.last_wa_reminder_at).getTime() : 0;
-  const cooldownActive = Date.now() - lastSent < 24 * 60 * 60 * 1000;
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, data: payload };
+  const { data, error } = await supabase.from('bank_suspense').insert(payload).select().single();
+  if (error) throw error;
+  return { success: true, data };
+}
 
-  const msg = `Hello ${customer.shop_name}, friendly reminder from ${shopName}: your running Khata balance is ₹${due.toFixed(2)}. Please share payment confirmation once settled. Thank you!`;
+// --- 3. 1-CLICK WHATSAPP COLLECTION REMINDER (24-HOUR COOLDOWN GUARD) ---
+export function buildWhatsAppReminderLink({ phone, shopName, balance, myShopName = 'VTEL Spares', lastRemindedAt = null }) {
+  if (lastRemindedAt) {
+    const elapsedHours = (Date.now() - new Date(lastRemindedAt).getTime()) / (1000 * 60 * 60);
+    if (elapsedHours < 24) {
+      return { allowed: false, cooldownHoursLeft: Math.ceil(24 - elapsedHours), url: null };
+    }
+  }
+  const digits = String(phone || '').replace(/\D/g, '');
+  const fullPhone = digits.length === 10 ? `91${digits}` : digits;
+  const msg = `Hello ${shopName || 'Customer'}, gentle reminder from ${myShopName}: your current Khata balance is Rs. ${Number(balance || 0).toFixed(2)}. Please settle at your convenience. Thank you!`;
   return {
-    url: `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`,
-    cooldownActive,
-    due
+    allowed: true,
+    cooldownHoursLeft: 0,
+    url: `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`
   };
 }
 
-// Weekly / On-Account Supplier Payouts
-export async function submitVendorPayment({ supplierId, amountPaid = 0, discountReceived = 0, paymentMode = 'UPI', isStatutory = false, notes = '' }) {
-  if (!supplierId) throw new Error('Supplier is required.');
-  if (Number(amountPaid) + Number(discountReceived) <= 0) {
-    throw new Error('Payment or discount amount must be greater than zero.');
+// --- 4. WEEKLY / ON-ACCOUNT VENDOR PAYMENT ---
+export async function submitVendorPayment({
+  supplierId,
+  amountPaid,
+  discountReceived = 0,
+  paymentMode = 'UPI',
+  isStatutory = false,
+  notes = ''
+}) {
+  if (!supplierId || (Number(amountPaid || 0) <= 0 && Number(discountReceived || 0) <= 0)) {
+    throw new Error('Supplier and a positive payment or discount amount are required.');
   }
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true };
 
   const { data, error } = await supabase.rpc('process_vendor_payment', {
     p_supplier_id: Number(supplierId),
@@ -143,50 +94,242 @@ export async function submitVendorPayment({ supplierId, amountPaid = 0, discount
     p_discount_received: Number(discountReceived || 0),
     p_payment_mode: paymentMode,
     p_is_statutory: Boolean(isStatutory),
-    p_notes: notes
+    p_notes: notes || ''
   });
   if (error) throw error;
   return data;
 }
 
-// Balanced Double-Entry Journal Voucher Builder & Validator
-export function validateJournalLines(lines) {
+// --- 5. DOUBLE-ENTRY JOURNAL VOUCHER (STRICT DR == CR) ---
+export function validateJournalLines(lines = []) {
+  if (!Array.isArray(lines) || lines.length < 2) {
+    throw new Error('Journal Voucher requires at least 2 lines.');
+  }
   let sumDr = 0;
   let sumCr = 0;
-  const cleanLines = (lines || [])
-    .filter((l) => String(l.account || '').trim() && (Number(l.dr || 0) > 0 || Number(l.cr || 0) > 0))
-    .map((l) => {
-      const dr = Math.round(Number(l.dr || 0) * 100) / 100;
-      const cr = Math.round(Number(l.cr || 0) * 100) / 100;
-      sumDr += dr;
-      sumCr += cr;
-      return {
-        account: String(l.account).trim(),
-        group_name: l.group_name || 'EXPENSE',
-        dr,
-        cr
-      };
-    });
-
-  if (cleanLines.length < 2) {
-    throw new Error('Journal voucher requires at least 2 active lines (Debit and Credit).');
+  for (const l of lines) {
+    if (!String(l.account || '').trim()) throw new Error('Every journal line must have an Account Head.');
+    sumDr += Number(l.dr || 0);
+    sumCr += Number(l.cr || 0);
   }
-  if (Math.round(sumDr * 100) !== Math.round(sumCr * 100)) {
-    throw new Error(`Unbalanced Journal Entry: Debit ₹${sumDr.toFixed(2)} != Credit ₹${sumCr.toFixed(2)}`);
+  sumDr = Number(sumDr.toFixed(2));
+  sumCr = Number(sumCr.toFixed(2));
+  if (sumDr <= 0 || sumDr !== sumCr) {
+    throw new Error(`Unbalanced Journal Voucher: Total Dr (${sumDr}) != Total Cr (${sumCr}).`);
   }
-  return { cleanLines, totalAmount: Math.round(sumDr * 100) / 100 };
+  return { valid: true, sumDr, sumCr };
 }
 
-export async function submitJournalVoucher({ voucherDate, narration, isStatutory = true, lines }) {
-  const { cleanLines, totalAmount } = validateJournalLines(lines);
-  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, totalAmount, cleanLines };
+export async function submitJournalVoucher({
+  voucherDate = new Date().toISOString().slice(0, 10),
+  narration = '',
+  isStatutory = true,
+  lines = []
+}) {
+  const check = validateJournalLines(lines);
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, ...check };
 
   const { data, error } = await supabase.rpc('process_journal_voucher', {
-    p_voucher_date: voucherDate || new Date().toISOString().slice(0, 10),
-    p_narration: String(narration || '').trim() || 'Journal Entry',
+    p_voucher_date: voucherDate,
+    p_narration: narration || 'Manual Journal Entry',
     p_is_statutory: Boolean(isStatutory),
-    p_lines: cleanLines
+    p_lines: lines
   });
   if (error) throw error;
   return data;
+}
+
+// --- 6. INTER-ACCOUNT TRANSFERS (CONTRA VOUCHERS) ---
+export async function submitContraTransfer({
+  fromAccount,
+  toAccount,
+  amount,
+  voucherDate = new Date().toISOString().slice(0, 10),
+  narration = 'Inter-account transfer',
+  isStatutory = true
+}) {
+  const amt = Number(amount || 0);
+  if (amt <= 0) throw new Error('Transfer amount must be greater than zero.');
+  if (!String(fromAccount || '').trim() || !String(toAccount || '').trim()) {
+    throw new Error('Both source and destination accounts are required.');
+  }
+  if (String(fromAccount).trim().toLowerCase() === String(toAccount).trim().toLowerCase()) {
+    throw new Error('Source and destination accounts must be different.');
+  }
+
+  if (!supabase || !isConfigured()) {
+    return { success: true, offlineMock: true, fromAccount, toAccount, amount: amt };
+  }
+
+  const { data, error } = await supabase.rpc('process_contra_transfer', {
+    p_from_account: String(fromAccount).trim(),
+    p_to_account: String(toAccount).trim(),
+    p_amount: amt,
+    p_voucher_date: voucherDate,
+    p_narration: narration,
+    p_is_statutory: Boolean(isStatutory)
+  });
+  if (error) throw error;
+  return data;
+}
+
+// --- 7. COMPLETE LEDGER EXPLORER (CUSTOMER, SUPPLIER, OR ANY ACCOUNT HEAD) ---
+export function computeRunningStatement(rawEntries = [], fromDate = null, toDate = null) {
+  let openingBalance = 0;
+  const rows = [];
+  let running = 0;
+
+  const sorted = [...rawEntries].sort((a, b) => new Date(a.date) - new Date(b.date));
+
+  for (const e of sorted) {
+    const dt = String(e.date || '').slice(0, 10);
+    const dr = Number(e.dr || 0);
+    const cr = Number(e.cr || 0);
+
+    if (fromDate && dt < fromDate) {
+      openingBalance = Number((openingBalance + dr - cr).toFixed(2));
+      running = openingBalance;
+      continue;
+    }
+    if (toDate && dt > toDate) continue;
+
+    running = Number((running + dr - cr).toFixed(2));
+    rows.push({
+      date: dt,
+      ref_no: e.ref_no || '',
+      txn_type: e.txn_type || '',
+      notes: e.notes || '',
+      dr,
+      cr,
+      running_balance: running
+    });
+  }
+
+  const totalDr = Number(rows.reduce((s, r) => s + r.dr, 0).toFixed(2));
+  const totalCr = Number(rows.reduce((s, r) => s + r.cr, 0).toFixed(2));
+
+  return {
+    openingBalance,
+    rows,
+    totalDr,
+    totalCr,
+    closingBalance: running
+  };
+}
+
+export async function loadLedgerStatement({ accountType = 'CUSTOMER', entityId = null, accountHead = '', fromDate = null, toDate = null }) {
+  if (!supabase || !isConfigured()) {
+    return { accountTitle: accountHead || 'Offline Account', ...computeRunningStatement([], fromDate, toDate) };
+  }
+
+  let rawEntries = [];
+  let accountTitle = accountHead;
+
+  if (accountType === 'CUSTOMER') {
+    const { data: cust } = await supabase.from('customers').select('shop_name, phone').eq('id', Number(entityId)).single();
+    accountTitle = cust ? `${cust.shop_name} (${cust.phone})` : `Customer #${entityId}`;
+    const { data, error } = await supabase
+      .from('customer_ledger')
+      .select('*')
+      .eq('customer_id', Number(entityId))
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+    rawEntries = (data || []).map((r) => ({
+      date: r.created_at,
+      ref_no: r.reference_no,
+      txn_type: r.txn_type,
+      notes: r.notes,
+      dr: r.debit_amount,
+      cr: r.credit_amount
+    }));
+  } else if (accountType === 'SUPPLIER') {
+    const { data: sup } = await supabase.from('suppliers').select('name').eq('id', Number(entityId)).single();
+    accountTitle = sup ? sup.name : `Supplier #${entityId}`;
+    const { data, error } = await supabase
+      .from('vendor_ledger')
+      .select('*')
+      .eq('supplier_id', Number(entityId))
+      .order('created_at', { ascending: true });
+    if (error) throw error;
+    rawEntries = (data || []).map((r) => ({
+      date: r.created_at,
+      ref_no: r.reference_no,
+      txn_type: r.txn_type,
+      notes: r.notes,
+      dr: r.debit_amount,
+      cr: r.credit_amount
+    }));
+  } else {
+    const { data, error } = await supabase
+      .from('journal_lines')
+      .select('debit_amount, credit_amount, journal_vouchers(voucher_no, voucher_date, narration)')
+      .eq('account_head', accountHead);
+    if (error) throw error;
+    rawEntries = (data || []).map((r) => ({
+      date: r.journal_vouchers?.voucher_date || '',
+      ref_no: r.journal_vouchers?.voucher_no || '',
+      txn_type: 'JOURNAL',
+      notes: r.journal_vouchers?.narration || '',
+      dr: r.debit_amount,
+      cr: r.credit_amount
+    }));
+  }
+
+  return {
+    accountTitle,
+    fromDate,
+    toDate,
+    ...computeRunningStatement(rawEntries, fromDate, toDate)
+  };
+}
+
+// --- 8. LEDGER CSV EXPORT, PRINT & 1-CLICK WHATSAPP SHARE ---
+export function exportLedgerCsv(statement) {
+  const header = ['Date', 'Reference', 'Type', 'Notes', 'Debit', 'Credit', 'Running Balance'];
+  const lines = [
+    header.join(','),
+    `Opening Balance,,,,,,${Number(statement.openingBalance || 0).toFixed(2)}`
+  ];
+  for (const r of statement.rows || []) {
+    const safeNotes = `"${String(r.notes || '').replace(/"/g, '""')}"`;
+    lines.push([r.date, r.ref_no, r.txn_type, safeNotes, r.dr.toFixed(2), r.cr.toFixed(2), r.running_balance.toFixed(2)].join(','));
+  }
+  lines.push(`Closing Balance,,,,${Number(statement.totalDr || 0).toFixed(2)},${Number(statement.totalCr || 0).toFixed(2)},${Number(statement.closingBalance || 0).toFixed(2)}`);
+  return lines.join('\n');
+}
+
+export function buildLedgerPrintHtml(statement, shop = {}) {
+  return `
+  <div style="font-family:Arial,sans-serif;font-size:12px;color:#000;padding:16px;">
+    <h2 style="margin:0;">${shop.shop_name || 'VTEL Spares & Service'}</h2>
+    <div style="margin-bottom:10px;">Ledger Statement: <strong>${statement.accountTitle || ''}</strong> (${statement.fromDate || 'Start'} to ${statement.toDate || 'Today'})</div>
+    <table style="width:100%;border-collapse:collapse;" border="1" cellpadding="5">
+      <thead><tr style="background:#eee;"><th>Date</th><th>Ref</th><th>Type</th><th>Notes</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+      <tbody>
+        <tr><td colspan="6"><strong>Opening Balance</strong></td><td style="text-align:right;"><strong>${Number(statement.openingBalance || 0).toFixed(2)}</strong></td></tr>
+        ${(statement.rows || []).map((r) => `
+          <tr>
+            <td>${r.date}</td><td>${r.ref_no}</td><td>${r.txn_type}</td><td>${r.notes}</td>
+            <td style="text-align:right;">${r.dr ? r.dr.toFixed(2) : ''}</td>
+            <td style="text-align:right;">${r.cr ? r.cr.toFixed(2) : ''}</td>
+            <td style="text-align:right;">${r.running_balance.toFixed(2)}</td>
+          </tr>`).join('')}
+        <tr style="background:#f5f5f5;"><td colspan="4"><strong>Totals / Closing Balance</strong></td>
+          <td style="text-align:right;"><strong>${Number(statement.totalDr || 0).toFixed(2)}</strong></td>
+          <td style="text-align:right;"><strong>${Number(statement.totalCr || 0).toFixed(2)}</strong></td>
+          <td style="text-align:right;"><strong>${Number(statement.closingBalance || 0).toFixed(2)}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>`;
+}
+
+export function buildCustomerLedgerWhatsAppUrl(customer, statement, shop = {}) {
+  const digits = String(customer?.phone || '').replace(/\D/g, '');
+  const fullPhone = digits.length === 10 ? `91${digits}` : digits;
+  const recent = (statement.rows || []).slice(-5)
+    .map((r) => `${r.date} ${r.ref_no}: ${r.dr > 0 ? 'Dr ' + r.dr.toFixed(0) : 'Cr ' + r.cr.toFixed(0)}`)
+    .join('\n');
+  const msg = `Ledger Summary - ${shop.shop_name || 'VTEL Spares'}\nAccount: ${customer?.shop_name || statement.accountTitle}\nOpening: Rs. ${Number(statement.openingBalance || 0).toFixed(2)}\nTotal Dr: Rs. ${Number(statement.totalDr || 0).toFixed(2)} | Total Cr: Rs. ${Number(statement.totalCr || 0).toFixed(2)}\nClosing Balance: Rs. ${Number(statement.closingBalance || 0).toFixed(2)}\n${recent ? '\nRecent:\n' + recent : ''}`;
+  return `https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`;
 }

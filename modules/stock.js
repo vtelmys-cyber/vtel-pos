@@ -1,171 +1,211 @@
 import { supabase, isConfigured } from '../config/supabase.js';
-import { cacheSafeCatalog, getCachedCatalog } from '../core/outbox.js';
 
-export function normalizeModelToken(str) {
-  return String(str || '')
-    .replace(/\([^)]*\)/g, '')
-    .replace(/\bW[-/]F\b/gi, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+// Normalize text for '/' compatible model alias matching
+export function normalizeAliasToken(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-export function extractTokensFromModel(modelName) {
-  const cleaned = String(modelName || '')
-    .replace(/\([^)]*\)/g, '')
-    .replace(/\bW[-/]F\b/gi, '');
-  return cleaned
-    .split('/')
-    .map((p) => normalizeModelToken(p))
-    .filter(Boolean);
-}
-
-// Fetch catalog using staff-safe view for COUNTER, or full table for ADMIN/ACCOUNTANT
+// --- 1. DIRECT 1:1 BARCODE & SKU CATALOG (WATERFALL SCRAPPED) ---
 export async function loadCatalog(role = 'COUNTER') {
-  const isPrivileged = role === 'ADMIN' || role === 'DELEGATE_ACCOUNTANT' || role === 'ACCOUNTANT';
-
-  if (supabase && isConfigured() && navigator.onLine) {
-    if (isPrivileged) {
-      const { data, error } = await supabase.from('products').select('*').order('model_name');
-      if (!error && data) {
-        // Also cache stripped safe version for offline fallback
-        const safeCopy = data.map((p) => ({
-          id: p.id,
-          item_type: p.item_type,
-          sku_barcode: p.sku_barcode,
-          company: p.company,
-          model_name: p.model_name,
-          model_aliases: p.model_aliases,
-          variant_grade: p.variant_grade,
-          price_trade_a: p.price_trade_a,
-          price_trade_b: p.price_trade_b,
-          price_trade_c: p.price_trade_c,
-          price_retail: p.price_retail,
-          stock_qty: p.actual_stock_qty,
-          defective_stock_qty: p.defective_stock_qty,
-          tax_category: p.tax_category,
-          gst_official_price: p.gst_official_price
-        }));
-        await cacheSafeCatalog(safeCopy);
-        return data.map((p) => ({ ...p, stock_qty: p.actual_stock_qty }));
-      }
-    } else {
-      const { data, error } = await supabase.from('view_pos_catalog').select('*').order('model_name');
-      if (!error && data) {
-        await cacheSafeCatalog(data);
-        return data;
-      }
-    }
-  }
-
-  return await getCachedCatalog();
+  if (!supabase || !isConfigured()) return [];
+  const isStaff = role === 'COUNTER';
+  const tableOrView = isStaff ? 'view_pos_catalog' : 'products';
+  const { data, error } = await supabase.from(tableOrView).select('*').order('model_name');
+  if (error) throw error;
+  return data || [];
 }
 
-// Group separate tax SKUs sharing '/' model aliases into unified counter cards
-export function groupUnifiedCatalog(items, query = '') {
-  const qNorm = normalizeModelToken(query);
-  const qRaw = String(query || '').trim().toLowerCase();
-
-  const filtered = !qRaw
-    ? items
-    : items.filter((item) => {
-        const nameMatch = String(item.model_name || '').toLowerCase().includes(qRaw);
-        const codeMatch = String(item.sku_barcode || '').toLowerCase().includes(qRaw);
-        const aliases = Array.isArray(item.model_aliases) && item.model_aliases.length
-          ? item.model_aliases
-          : extractTokensFromModel(item.model_name);
-        const aliasMatch = qNorm && aliases.some((t) => t.includes(qNorm));
-        return nameMatch || codeMatch || aliasMatch;
-      });
-
-  const groups = new Map();
-
-  for (const item of filtered) {
-    const tokens = Array.isArray(item.model_aliases) && item.model_aliases.length
-      ? [...item.model_aliases].sort()
-      : extractTokensFromModel(item.model_name).sort();
-    const groupKey = `${tokens.join('|')}::${String(item.variant_grade || 'STANDARD').toUpperCase()}`;
-
-    if (!groups.has(groupKey)) {
-      const cleanDisplayTitle = String(item.model_name || '').replace(/\([^)]*\)/g, '').trim();
-      groups.set(groupKey, {
-        groupKey,
-        displayTitle: cleanDisplayTitle,
-        company: item.company || '',
-        variant_grade: item.variant_grade || 'STANDARD',
-        price_trade_a: Number(item.price_trade_a || 0),
-        price_trade_b: Number(item.price_trade_b || 0),
-        price_trade_c: Number(item.price_trade_c || 0),
-        price_retail: Number(item.price_retail || 0),
-        combinedStock: 0,
-        skus: []
-      });
-    }
-
-    const g = groups.get(groupKey);
-    g.combinedStock += Number(item.stock_qty ?? item.actual_stock_qty ?? 0);
-    g.skus.push(item);
-  }
-
-  return Array.from(groups.values());
+// 1:1 Exact Barcode Resolution (used by Unified Omnibox <45ms USB burst)
+export function findProductByBarcode(catalog, barcode) {
+  const clean = String(barcode || '').trim().toLowerCase();
+  if (!clean) return null;
+  return (catalog || []).find(
+    (p) => String(p.sku_barcode || '').trim().toLowerCase() === clean
+  ) || null;
 }
 
-/**
- * Deterministic NON_GST-First Waterfall SKU Selector
- * - Direct barcode scan resolves to the exact scanned SKU immediately.
- * - Unified search card selects:
- *   1. Default: NON_GST (if stock > 0) -> GST_PARTIAL (if stock > 0) -> GST_FULL (if stock > 0) -> first available SKU (allows negative stock).
- *   2. Prefer GST (when NEFT auto-match or customer B2B GSTIN is active): GST_PARTIAL -> GST_FULL -> NON_GST.
- */
-export function selectWaterfallSku(skus, { preferGst = false } = {}) {
-  if (!Array.isArray(skus) || skus.length === 0) return null;
-  if (skus.length === 1) return skus[0];
+// Direct SKU Text & Alias Search (returns exact SKUs; tax badges stay hidden on Counter UI)
+export function searchDirectSkuCatalog(catalog, query, limit = 30) {
+  const raw = String(query || '').trim().toLowerCase();
+  if (!raw) return (catalog || []).slice(0, limit);
+  const norm = normalizeAliasToken(raw);
 
-  const getStock = (s) => Number(s.stock_qty ?? s.actual_stock_qty ?? 0);
-  const priorityOrder = preferGst
-    ? ['GST_PARTIAL', 'GST_FULL', 'NON_GST']
-    : ['NON_GST', 'GST_PARTIAL', 'GST_FULL'];
-
-  for (const cat of priorityOrder) {
-    const matchWithStock = skus.find((s) => (s.tax_category || 'NON_GST') === cat && getStock(s) > 0);
-    if (matchWithStock) return matchWithStock;
-  }
-
-  // Fallback when all buckets are <= 0 (negative-stock billing allowed)
-  for (const cat of priorityOrder) {
-    const fallbackSku = skus.find((s) => (s.tax_category || 'NON_GST') === cat);
-    if (fallbackSku) return fallbackSku;
-  }
-
-  return skus[0];
+  return (catalog || [])
+    .filter((p) => {
+      const barcodeMatch = String(p.sku_barcode || '').toLowerCase().includes(raw);
+      const nameMatch = String(p.model_name || '').toLowerCase().includes(raw);
+      const companyMatch = String(p.company || '').toLowerCase().includes(raw);
+      const aliasMatch = Array.isArray(p.model_aliases) && p.model_aliases.some((a) => a.includes(norm));
+      return barcodeMatch || nameMatch || companyMatch || aliasMatch;
+    })
+    .slice(0, limit);
 }
 
-export async function quickAddLocalItem(payload) {
+// --- 2. READ-ONLY QUICK PRICE & STOCK LOOKUP BAR (POS SCREEN) ---
+export function quickLookupProducts(catalog, query, limit = 15) {
+  return searchDirectSkuCatalog(catalog, query, limit).map((p) => ({
+    id: p.id,
+    sku_barcode: p.sku_barcode,
+    category: p.category || 'COMBO',
+    company: p.company || '',
+    model_name: p.model_name,
+    variant_grade: p.variant_grade || '',
+    colour: p.colour || '',
+    stock_qty: Number(p.actual_stock_qty ?? p.stock_qty ?? 0),
+    price_trade_a: Number(p.price_trade_a || 0),
+    price_trade_b: Number(p.price_trade_b || 0),
+    price_trade_c: Number(p.price_trade_c || 0),
+    price_retail: Number(p.price_retail || 0)
+  }));
+}
+
+// --- 3. COMPLETE ITEM & ATTRIBUTE EDITOR (SINGLE + BULK GRID CRUD) ---
+export function sanitizeProductPayload(item) {
+  if (!String(item.model_name || '').trim()) {
+    throw new Error('Model / Item Name is required.');
+  }
+  return {
+    ...(item.id ? { id: Number(item.id) } : {}),
+    sku_barcode: String(item.sku_barcode || '').trim() || `SKU-${Date.now().toString().slice(-6)}`,
+    category: String(item.category || 'COMBO').trim().toUpperCase(),
+    company: String(item.company || '').trim(),
+    model_name: String(item.model_name).trim(),
+    variant_grade: String(item.variant_grade || '').trim(),
+    colour: String(item.colour || '').trim(),
+    tax_category: ['GST_FULL', 'GST_PARTIAL', 'NON_GST'].includes(item.tax_category) ? item.tax_category : 'NON_GST',
+    gst_full_price: Number(item.gst_full_price || 0),
+    gst_official_price: Number(item.gst_official_price || 0),
+    hsn_code: String(item.hsn_code || '8517').trim(),
+    gst_rate: Number(item.gst_rate ?? 18),
+    cost_price: Number(item.cost_price || 0),
+    price_trade_a: Number(item.price_trade_a || 0),
+    price_trade_b: Number(item.price_trade_b || 0),
+    price_trade_c: Number(item.price_trade_c || 0),
+    price_retail: Number(item.price_retail || 0),
+    actual_stock_qty: Number(item.actual_stock_qty ?? 0),
+    statutory_stock_qty: Number(item.statutory_stock_qty ?? 0)
+  };
+}
+
+export async function saveProductItem(item) {
+  const payload = sanitizeProductPayload(item);
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, data: payload };
+
+  const { data, error } = await supabase
+    .from('products')
+    .upsert(payload, { onConflict: 'sku_barcode' })
+    .select()
+    .single();
+  if (error) throw error;
+  return { success: true, data };
+}
+
+export async function bulkUpdateProducts(itemsArray) {
+  if (!Array.isArray(itemsArray) || !itemsArray.length) {
+    throw new Error('No product rows provided for bulk update.');
+  }
+  const payloads = itemsArray.map(sanitizeProductPayload);
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, count: payloads.length };
+
+  const { data, error } = await supabase
+    .from('products')
+    .upsert(payloads, { onConflict: 'sku_barcode' })
+    .select();
+  if (error) throw error;
+  return { success: true, count: (data || []).length, data };
+}
+
+// --- 4. P&L STOCK AUDIT (PHYSICAL VS SYSTEM VARIANCE) ---
+export function computeStockAuditPreview(entries) {
+  let totalShortageLoss = 0;
+  let totalSurplusGain = 0;
+  const rows = [];
+
+  for (const e of entries) {
+    const sysQty = Number(e.system_qty ?? e.actual_stock_qty ?? 0);
+    const phyQty = Number(e.physical_qty);
+    const cost = Number(e.cost_price || 0);
+    if (Number.isNaN(phyQty)) continue;
+
+    const varianceQty = phyQty - sysQty;
+    if (varianceQty === 0) continue;
+
+    const varianceValue = Number((Math.abs(varianceQty) * cost).toFixed(2));
+    const pnlAccount = varianceQty < 0 ? 'Stock Shortage Loss' : 'Stock Surplus Gain';
+
+    if (varianceQty < 0) totalShortageLoss += varianceValue;
+    else totalSurplusGain += varianceValue;
+
+    rows.push({
+      product_id: Number(e.product_id ?? e.id),
+      model_name: e.model_name || '',
+      system_qty: sysQty,
+      physical_qty: phyQty,
+      variance_qty: varianceQty,
+      unit_cost: cost,
+      variance_value: varianceValue,
+      pnl_account: pnlAccount
+    });
+  }
+
+  return {
+    rows,
+    totalShortageLoss: Number(totalShortageLoss.toFixed(2)),
+    totalSurplusGain: Number(totalSurplusGain.toFixed(2)),
+    netPnlImpact: Number((totalSurplusGain - totalShortageLoss).toFixed(2))
+  };
+}
+
+export async function submitStockAudit(entries, notes = 'Physical Stock Audit') {
+  const preview = computeStockAuditPreview(entries);
+  if (!preview.rows.length) {
+    throw new Error('No stock variances detected between physical count and system stock.');
+  }
+
+  const rpcPayload = preview.rows.map((r) => ({
+    product_id: r.product_id,
+    physical_qty: r.physical_qty
+  }));
+
   if (!supabase || !isConfigured()) {
-    throw new Error('Database not configured.');
+    return { success: true, offlineMock: true, ...preview };
   }
-  const { data, error } = await supabase.rpc('quick_add_local_product', {
-    p_model_name: payload.model_name,
-    p_sku_barcode: payload.sku_barcode || '',
-    p_company: payload.company || 'Local / Market',
-    p_variant_grade: payload.variant_grade || 'STANDARD',
-    p_selling_price: Number(payload.selling_price || 0),
-    p_cost_price: Number(payload.cost_price || 0),
-    p_opening_qty: Number(payload.opening_qty || 0),
-    p_tax_category: payload.tax_category || 'NON_GST',
-    p_gst_official_price: Number(payload.gst_official_price || 0)
+
+  const { data, error } = await supabase.rpc('process_stock_audit', {
+    p_entries: rpcPayload,
+    p_notes: notes
   });
   if (error) throw error;
   return data;
 }
 
-export async function transferInternalStock({ productId, qty, fromBin, toBin, reason, user = 'STAFF' }) {
+// --- 5. EXISTING INTERNAL BIN TRANSFER & QUICK-ADD LOCAL ITEM ---
+export async function transferStockBin({ productId, qty, fromBin, toBin, reason, user = 'STAFF' }) {
+  if (!productId || Number(qty) <= 0) throw new Error('Valid product and positive quantity required.');
+  if (fromBin === toBin) throw new Error('Source and destination bins cannot be the same.');
+
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true };
   const { data, error } = await supabase.rpc('process_internal_stock_transfer', {
-    p_product_id: productId,
+    p_product_id: Number(productId),
     p_qty: Number(qty),
     p_from_bin: fromBin,
     p_to_bin: toBin,
-    p_reason: reason,
+    p_reason: reason || 'Bin transfer',
     p_user: user
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function quickAddLocalItem({ modelName, company = 'LOCAL', variantGrade = 'STD', sellPrice, costPrice = 0 }) {
+  if (!String(modelName || '').trim()) throw new Error('Model name is required.');
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true };
+  const { data, error } = await supabase.rpc('quick_add_local_product', {
+    p_model_name: String(modelName).trim(),
+    p_company: company,
+    p_variant_grade: variantGrade,
+    p_sell_price: Number(sellPrice || 0),
+    p_cost_price: Number(costPrice || 0)
   });
   if (error) throw error;
   return data;

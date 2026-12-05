@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>VTEL POS — Milestone 6 (Batch A) Automated QA Suite</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; }
+    .pass { color: #4ade80; font-weight: 600; }
+    .fail { color: #f87171; font-weight: 700; }
+    li { margin: 8px 0; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h2>VTEL POS — Milestone 6 (Batch A) Automated QA Suite</h2>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { hashPin, getDeviceFingerprint, verifyTotpCode, canAccessModule } from '../core/auth.js';
+    import { findProductByBarcode, quickLookupProducts, computeStockAuditPreview } from '../modules/stock.js';
+    import { classifyOmniboxInput, canViewPrevBalance, calculateUpiCommissions, buildBalanceAlertMessage } from '../modules/pos.js';
+    import { calculatePurchaseLandedSummary } from '../modules/purchase.js';
+    import { computeRunningStatement, exportLedgerCsv } from '../modules/ledger.js';
+    import { computeDayBookSummary, summarizeSecurityAlerts } from '../modules/daybook.js';
+    import { dryRunValidateImport, buildReorderEngineStockRows, buildReorderEngineSalesRows } from '../modules/import-export.js';
+
+    const list = document.getElementById('results');
+    const assert = (cond, msg) => {
+      const li = document.createElement('li');
+      li.className = cond ? 'pass' : 'fail';
+      li.textContent = `${cond ? 'PASS' : 'FAIL'}: ${msg}`;
+      list.appendChild(li);
+      if (!cond) throw new Error(msg);
+    };
+
+    async function runBatchATests() {
+      // 1. Auth: SHA-256 PIN Hash, Device Fingerprint & 2FA Guard
+      const h1 = await hashPin('1234');
+      const h2 = await hashPin('1234');
+      assert(h1.length === 64 && h1 === h2, 'core/auth.js: SHA-256 PIN hashing is deterministic (64-char hex)');
+
+      const fp = getDeviceFingerprint();
+      assert(fp.startsWith('DEV-'), 'core/auth.js: Generates persistent Trusted Device fingerprint');
+
+      const totpDisabledOk = await verifyTotpCode(null, '');
+      const totpBadFormat = await verifyTotpCode('JBSWY3DPEHPK3PXP', '12AB');
+      assert(totpDisabledOk === true && totpBadFormat === false, 'core/auth.js: TOTP 2FA passes when disabled and rejects invalid 6-digit codes');
+      assert(canAccessModule('DELEGATE_ACCOUNTANT', 'settings') === false, 'core/auth.js: Delegate Accountant remains strictly blocked from Admin Settings');
+
+      // 2. Stock: Direct 1:1 Barcode Lookup, Quick Lookup & P&L Stock Audit
+      const catalog = [
+        { id: 1, sku_barcode: 'SKU-GST', model_name: 'M31 OLED', tax_category: 'GST_FULL', actual_stock_qty: 5, cost_price: 1000, price_trade_b: 1400 },
+        { id: 2, sku_barcode: 'SKU-NG', model_name: 'M31 INCELL', tax_category: 'NON_GST', actual_stock_qty: 2, cost_price: 500, price_trade_b: 800 }
+      ];
+      const exact = findProductByBarcode(catalog, 'sku-gst');
+      assert(exact && exact.id === 1, 'modules/stock.js: 1:1 Direct Barcode lookup resolves exact SKU (waterfall removed)');
+
+      const ql = quickLookupProducts(catalog, 'm31');
+      assert(ql.length === 2 && ql[0].stock_qty === 5, 'modules/stock.js: Read-only Quick Price/Stock Lookup returns live stock & tier prices');
+
+      const audit = computeStockAuditPreview([
+        { product_id: 1, model_name: 'M31 OLED', actual_stock_qty: 5, physical_qty: 3, cost_price: 1000 }, // -2 = 2000 loss
+        { product_id: 2, model_name: 'M31 INCELL', actual_stock_qty: 2, physical_qty: 3, cost_price: 500 } // +1 = 500 gain
+      ]);
+      assert(audit.totalShortageLoss === 2000 && audit.totalSurplusGain === 500 && audit.netPnlImpact === -1500, 'modules/stock.js: Stock Audit computes exact P&L Shortage Loss & Surplus Gain');
+
+      // 3. POS: Omnibox <45ms, Prev Bal Option A, Split UPI Commissions & Balance Alert
+      const burst = classifyOmniboxInput([100, 120, 138, 155, 172], 'SKU-GST');
+      const typed = classifyOmniboxInput([100, 260, 410, 590], 'm31');
+      assert(burst.mode === 'BARCODE_BURST' && typed.mode === 'TEXT_SEARCH', 'modules/pos.js: Unified Omnibox distinguishes <45ms USB barcode bursts from manual typing');
+
+      assert(
+        canViewPrevBalance('ADMIN', { show_prev_bal_counter: false }) === true &&
+        canViewPrevBalance('COUNTER', { show_prev_bal_counter: false }) === false &&
+        canViewPrevBalance('COUNTER', { show_prev_bal_counter: true }) === true,
+        'modules/pos.js: Prev Bal Option A respects Admin default and Counter toggle'
+      );
+
+      const upi = calculateUpiCommissions(
+        [{ account_label: 'PhonePe QR', amount: 1000 }, { account_label: 'GPay QR', amount: 500 }],
+        [{ account_label: 'PhonePe QR', type: 'PERCENT', value: 1.5 }, { account_label: 'GPay QR', type: 'FLAT', value: 5 }]
+      );
+      assert(upi.totalUpi === 1500 && upi.totalCommission === 20, 'modules/pos.js: Multiple UPI splits compute exact % and flat ₹ commissions');
+
+      const alertMsg = buildBalanceAlertMessage({ customerName: 'FixTech', refNo: 'MEMO-001', amount: 1200, updatedBalance: 4500 });
+      assert(alertMsg.includes('Rs. 4500.00 Due'), 'modules/pos.js: Send Message alert includes updated running Khata balance');
+
+      // 4. Purchase: Additional Charges Landed Cost Apportionment
+      const pur = calculatePurchaseLandedSummary(
+        [{ product_id: 1, qty: 2, purchase_rate: 500 }],
+        { freight: 100, packing: 0, hamali: 0, round_off: 0 },
+        'APPORTION_TO_COST'
+      );
+      assert(pur.items[0].landed_unit_cost === 550 && pur.netPayable === 1100, 'modules/purchase.js: Freight/Packing/Hamali apportions accurately into landed unit cost');
+
+      // 5. Ledger Explorer & Day Book
+      const stmt = computeRunningStatement([
+        { date: '2026-11-28', ref_no: 'M1', txn_type: 'SALE', dr: 1000, cr: 0 },
+        { date: '2026-12-02', ref_no: 'R1', txn_type: 'RECEIPT', dr: 0, cr: 400 }
+      ], '2026-12-01', '2026-12-05');
+      assert(stmt.openingBalance === 1000 && stmt.closingBalance === 600 && exportLedgerCsv(stmt).includes('Opening Balance'), 'modules/ledger.js: Ledger Explorer computes date-filtered opening/closing balance & CSV');
+
+      const db = computeDayBookSummary({
+        invoices: [
+          { invoice_no: 'M1', net_payable: 2000, paid_amount: 2000, status: 'ACTIVE', created_at: '2026-12-05T10:00:00Z' },
+          { invoice_no: 'M2', net_payable: 1500, paid_amount: 500, status: 'ACTIVE', created_at: '2026-12-05T11:00:00Z' }
+        ]
+      });
+      const sec = summarizeSecurityAlerts([{ event_type: 'LOGIN_OK', is_unknown_device: true, is_off_hours: true }]);
+      assert(db.totals.cumulativeSales === 3500 && db.totals.creditSales === 1000 && sec.hasAlerts === true, 'modules/daybook.js: Day Book separates Cumulative vs Credit sales & flags Security Strip alerts');
+
+      // 6. Import/Export: Unbalanced Opening Balance Suspense & Reorder Engine Mapping
+      const imp = dryRunValidateImport('OPENING_BALANCES', [
+        { account: 'Cash Drawer', group_name: 'ASSET', dr: 25000, cr: 0 },
+        { account: 'Owner Capital', group_name: 'EQUITY', dr: 0, cr: 20000 }
+      ]);
+      const stkRows = buildReorderEngineStockRows([{ sku_barcode: 'B1', category: 'COMBO', model_name: 'M31', actual_stock_qty: 4, price_trade_b: 1200, cost_price: 900, variant_grade: 'HD+', colour: '' }]);
+      const slsRows = buildReorderEngineSalesRows([{ sku_barcode: 'B1', category: 'COMBO', qty: 5 }, { sku_barcode: 'B1', category: 'COMBO', qty: -1 }]);
+      assert(
+        imp.isBalanced === false && imp.suspenseLine.account === 'Opening Balance Suspense' && imp.suspenseLine.cr === 5000 &&
+        stkRows[0].CATEGORY === 'COMBO' && slsRows[0]['Total Quantity'] === 4,
+        'modules/import-export.js: Auto-balances Opening Balance Suspense (Cr 5000) & maps Master Reorder Engine Stock/Sales sheets'
+      );
+    }
+
+    runBatchATests().catch(console.error);
+  </script>
+</body>
+</html>
