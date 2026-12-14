@@ -5,77 +5,85 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTEL POS & Accounting PWA</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
 
-  <!-- PIN LOGIN OVERLAY -->
+  <!-- PIN + OPTIONAL 2FA LOGIN OVERLAY -->
   <div id="pin-screen" class="fixed inset-0 bg-slate-950 flex items-center justify-center z-50 p-4">
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 w-full max-w-sm shadow-2xl text-center">
       <div class="text-2xl font-bold tracking-tight text-emerald-400">VTEL POS</div>
       <p class="text-xs text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
+
       <input id="pin-input" type="password" maxlength="6" placeholder="••••"
-        class="mt-6 w-full text-center text-2xl tracking-[0.5em] bg-slate-800 border border-slate-700 rounded-xl py-3 focus:outline-none focus:border-emerald-400" />
+        class="mt-5 w-full text-center text-2xl tracking-[0.5em] bg-slate-800 border border-slate-700 rounded-xl py-3 focus:outline-none focus:border-emerald-400" />
+
+      <div id="totp-box" class="hidden mt-3">
+        <input id="totp-input" type="text" maxlength="6" placeholder="6-Digit Authenticator 2FA Code"
+          class="w-full text-center text-sm tracking-[0.3em] bg-slate-800 border border-amber-500/60 rounded-xl py-2.5 focus:outline-none" />
+      </div>
+
       <button id="pin-submit" class="mt-4 w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl transition">
         Unlock System
       </button>
-      <p id="pin-error" class="text-rose-400 text-xs mt-3 hidden">Invalid PIN. Please try again.</p>
+      <p id="pin-error" class="text-rose-400 text-xs mt-3 hidden"></p>
     </div>
   </div>
 
   <!-- MAIN APPLICATION SHELL -->
   <div id="app-shell" class="hidden flex flex-col min-h-screen">
-    <!-- Top Header -->
-    <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+    <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-3">
         <span class="font-bold text-lg text-emerald-400" id="header-shop-name">VTEL Spares & Service</span>
         <span id="role-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700"></span>
       </div>
-      <div class="flex items-center gap-3 text-xs">
+      <div class="flex items-center gap-2 text-xs">
         <span id="net-status" class="px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Online</span>
         <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-700">0 Queued</span>
         <button id="btn-logout" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-700">Switch Role / Lock</button>
       </div>
     </header>
 
-    <!-- Role-Filtered Module Navigation -->
     <nav id="module-nav" class="bg-slate-900/60 border-b border-slate-800 px-4 py-2 flex flex-wrap gap-2 text-xs"></nav>
-
-    <!-- Active Module Workspace -->
     <main id="workspace" class="flex-1 p-4 max-w-7xl w-full mx-auto"></main>
   </div>
 
   <script type="module">
     import { onNetworkChange } from './config/supabase.js';
-    import { loginWithPin, getSession, canAccessModule, logout } from './core/auth.js';
+    import {
+      loginWithPin,
+      getSession,
+      canAccessModule,
+      logout,
+      initIdleAutoLock,
+      forceLogoutAllDevices,
+      checkSessionVersion
+    } from './core/auth.js';
     import { getPendingOutbox, flushOutbox } from './core/outbox.js';
-    import { initBarcodeScanner } from './core/scanner.js';
-    import { loadCatalog, groupUnifiedCatalog, quickAddLocalItem } from './modules/stock.js';
-    import { PosCartEngine } from './modules/pos.js';
-    import { buildCounterMemoHtml, buildGstTaxInvoiceHtml, triggerPrintHtml } from './prints/thermal-80mm.js';
-    import { buildPawnReceiptA5Html } from './prints/thermal-58mm-a5.js';
-    import { getNegativeStockItems, submitReconcilePurchases } from './modules/purchase.js';
-    import { submitCustomerReceipt, buildWhatsAppReminderLink, submitJournalVoucher } from './modules/ledger.js';
+    import { loadCatalog } from './modules/stock.js';
     import { loadSavedGstInvoices, generateGstr1Csv } from './modules/gst-accounts.js';
-    import { createPawnTicket, calculatePawnRedemption, redeemPawnTicket } from './modules/service-pawn.js';
+    import { buildGstTaxInvoiceHtml, triggerPrintHtml } from './prints/thermal-80mm.js';
     import { loadAppSettings, saveAppSettings, executeTrialSandboxReset, DELEGATE_PERMISSION_CATALOG } from './modules/settings.js';
+    import { renderPosWorkspace } from './ui/pos-view.js';
+    import { renderStockPurchaseWorkspace } from './ui/stock-purchase-view.js';
+    import { renderAccountsDayBookWorkspace } from './ui/accounts-daybook-view.js';
+    import { renderTwoFaSetupPanel } from './ui/twofa-setup.js';
 
     const MODULES = [
       { id: 'pos', label: 'Counter POS' },
-      { id: 'stock', label: 'Stock & Transfers' },
-      { id: 'purchase', label: 'Purchase & Reconcile' },
-      { id: 'ledger', label: 'Khata, Receipts & JVs' },
+      { id: 'stock', label: 'Items & Stock Audit' },
+      { id: 'purchase', label: 'Purchase & Edits' },
+      { id: 'accounts', label: 'Day Book, Ledger & Excel' },
       { id: 'gst-register', label: 'Saved GST Invoices' },
-      { id: 'gst-accounts', label: 'GST & Final Accounts' },
-      { id: 'service', label: 'Repair Job Cards' },
-      { id: 'pawn', label: 'Pawn Broking (A5)' },
       { id: 'settings', label: 'Admin Settings' }
     ];
 
     let appSettings = await loadAppSettings();
     let catalog = [];
-    const cart = new PosCartEngine();
+    let stopAutoLock = null;
+    let currentModule = 'pos';
 
-    // Network & Outbox Auto-Sync Monitor
     onNetworkChange(async (online) => {
       const el = document.getElementById('net-status');
       el.textContent = online ? 'Online' : 'Offline Mode';
@@ -97,43 +105,67 @@
       }
     }
 
-    // Global Barcode Scanner Listener
-    initBarcodeScanner((code) => {
-      const match = catalog.find((p) => String(p.sku_barcode).toLowerCase() === code.toLowerCase());
-      if (match) {
-        cart.addExactSku(match, 1);
-        renderActiveModule('pos');
-      }
-    });
+    async function refreshCatalog(role) {
+      const sess = getSession();
+      catalog = await loadCatalog(role || sess?.role || 'COUNTER');
+    }
 
-    // PIN Login Handler
+    const showPinScreen = (msg = '') => {
+      if (stopAutoLock) { stopAutoLock(); stopAutoLock = null; }
+      document.getElementById('app-shell').classList.add('hidden');
+      document.getElementById('pin-screen').classList.remove('hidden');
+      const errEl = document.getElementById('pin-error');
+      if (msg) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    };
+
     const handleLogin = async () => {
       const pin = document.getElementById('pin-input').value;
-      const res = await loginWithPin(pin);
-      if (!res.valid) {
-        document.getElementById('pin-error').classList.remove('hidden');
+      const totp = document.getElementById('totp-input').value;
+      const errEl = document.getElementById('pin-error');
+
+      const res = await loginWithPin(pin, totp);
+      if (res.requires2FA) {
+        document.getElementById('totp-box').classList.remove('hidden');
+        document.getElementById('totp-input').focus();
+        errEl.textContent = res.error || 'Enter 6-digit 2FA code.';
+        errEl.classList.remove('hidden');
         return;
       }
-      document.getElementById('pin-error').classList.add('hidden');
+      if (!res.valid) {
+        errEl.textContent = res.error || 'Invalid PIN. Please try again.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      errEl.classList.add('hidden');
       document.getElementById('pin-input').value = '';
+      document.getElementById('totp-input').value = '';
+      document.getElementById('totp-box').classList.add('hidden');
       await bootWorkspace(res);
     };
 
     document.getElementById('pin-submit').addEventListener('click', handleLogin);
     document.getElementById('pin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
+    document.getElementById('totp-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
     document.getElementById('btn-logout').addEventListener('click', () => {
-      logout();
-      document.getElementById('app-shell').classList.add('hidden');
-      document.getElementById('pin-screen').classList.remove('hidden');
+      logout('MANUAL');
+      showPinScreen();
     });
 
     async function bootWorkspace(session) {
       document.getElementById('pin-screen').classList.add('hidden');
       document.getElementById('app-shell').classList.remove('hidden');
-      document.getElementById('header-shop-name').textContent = appSettings.shop_name;
+      document.getElementById('header-shop-name').textContent = appSettings.shop_name || 'VTEL Spares & Service';
       document.getElementById('role-badge').textContent = session.role;
 
-      catalog = await loadCatalog(session.role);
+      await refreshCatalog(session.role);
+      stopAutoLock = initIdleAutoLock(() => showPinScreen('Session locked due to inactivity or Ctrl+L.'), 15);
+      setInterval(() => { checkSessionVersion().then((ok) => { if (!ok) showPinScreen('Logged out by Admin.'); }); }, 60000);
 
       const allowed = MODULES.filter((m) => canAccessModule(session.role, m.id, session.permissions));
       const nav = document.getElementById('module-nav');
@@ -149,128 +181,19 @@
     }
 
     async function renderActiveModule(modId) {
+      currentModule = modId;
       const ws = document.getElementById('workspace');
-      const labels = appSettings.column_labels;
+      const session = getSession();
+      if (!session) return showPinScreen();
 
       if (modId === 'pos') {
-        const totals = cart.computeTotals();
-        ws.innerHTML = `
-          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4">
-              <div class="flex gap-2 mb-3">
-                <input id="pos-search" type="text" placeholder="Search model alias (e.g. Nord CE3 Lite / C55) or scan barcode..."
-                  class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
-                <button id="btn-quick-add" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 rounded-lg text-xs font-semibold">+ Quick Add Item</button>
-              </div>
-              <div id="pos-search-results" class="mb-3 space-y-1 max-h-40 overflow-y-auto"></div>
-              <table class="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr class="border-b border-slate-800 text-slate-400">
-                    <th class="py-2">${labels.model_name}</th>
-                    <th class="py-2 text-center">${labels.qty}</th>
-                    <th class="py-2 text-right">${labels.rate}</th>
-                    <th class="py-2 text-right">Disc</th>
-                    <th class="py-2 text-right">${labels.amount}</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${totals.lines.map((l, idx) => `
-                    <tr class="border-b border-slate-800/60">
-                      <td class="py-2 font-medium">${l.name} ${l.available_stock - l.qty < 0 ? '<span class="text-amber-400 text-[10px]">(Neg Stock)</span>' : ''}</td>
-                      <td class="py-2 text-center"><input data-idx="${idx}" class="cart-qty w-14 text-center bg-slate-800 rounded py-1" type="number" value="${l.qty}" /></td>
-                      <td class="py-2 text-right"><input data-idx="${idx}" class="cart-rate w-20 text-right bg-slate-800 rounded py-1" type="number" value="${l.unit_price}" /></td>
-                      <td class="py-2 text-right">₹${l.line_discount.toFixed(2)}</td>
-                      <td class="py-2 text-right font-semibold">₹${l.netLine.toFixed(2)}</td>
-                      <td class="py-2 text-right"><button data-idx="${idx}" class="cart-del text-rose-400 px-2">✕</button></td>
-                    </tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-
-            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
-              <div>
-                <h3 class="font-bold text-sm text-emerald-400 mb-3">Checkout Summary</h3>
-                <div class="space-y-2 text-xs">
-                  <div class="flex justify-between"><span>Gross Total:</span><span>₹${totals.rawSubtotal.toFixed(2)}</span></div>
-                  <div class="flex justify-between text-emerald-400"><span>Total Savings:</span><span>₹${totals.totalSavings.toFixed(2)}</span></div>
-                  <div class="flex justify-between text-base font-bold border-t border-slate-800 pt-2">
-                    <span>Net Payable:</span><span>₹${totals.netPayable.toFixed(2)}</span>
-                  </div>
-                </div>
-                <div class="mt-4 space-y-2 text-xs">
-                  <input id="pay-cash" type="number" placeholder="Cash Paid (₹)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2" />
-                  <input id="pay-upi" type="number" placeholder="UPI Paid (₹)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2" />
-                  <div class="flex gap-2">
-                    <input id="pay-neft" type="number" placeholder="NEFT Paid (₹)" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2" />
-                    <input id="pay-utr" type="text" placeholder="UTR Ref" class="w-28 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2" />
-                  </div>
-                </div>
-              </div>
-              <div class="mt-6 space-y-2">
-                <button id="btn-checkout" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm">
-                  F5: Save & Print Memo (80mm)
-                </button>
-                <div class="grid grid-cols-2 gap-2 text-xs">
-                  <button id="btn-hold" class="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg">F6: Hold Bill</button>
-                  <button id="btn-recall" class="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg">F7: Pick Held (${cart.getHeldBills().length})</button>
-                </div>
-              </div>
-            </div>
-          </div>`;
-
-        const searchInput = document.getElementById('pos-search');
-        searchInput.addEventListener('input', () => {
-          const groups = groupUnifiedCatalog(catalog, searchInput.value).slice(0, 8);
-          const box = document.getElementById('pos-search-results');
-          box.innerHTML = groups
-            .map(
-              (g, i) => `
-              <button data-gidx="${i}" class="pick-group w-full text-left bg-slate-800/80 hover:bg-slate-700 px-3 py-2 rounded-lg flex justify-between text-xs">
-                <span><strong>${g.displayTitle}</strong> <span class="text-slate-400">(${g.variant_grade})</span></span>
-                <span>Stock: <strong>${g.combinedStock}</strong> | ₹${g.price_trade_b}</span>
-              </button>`
-            )
-            .join('');
-          box.querySelectorAll('.pick-group').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              cart.addFromUnifiedGroup(groups[Number(btn.dataset.gidx)], 1);
-              renderActiveModule('pos');
-            });
-          });
-        });
-
-        ws.querySelectorAll('.cart-qty').forEach((inp) =>
-          inp.addEventListener('change', () => { cart.updateLineQty(Number(inp.dataset.idx), inp.value); renderActiveModule('pos'); })
-        );
-        ws.querySelectorAll('.cart-rate').forEach((inp) =>
-          inp.addEventListener('change', () => { cart.updateLinePrice(Number(inp.dataset.idx), inp.value); renderActiveModule('pos'); })
-        );
-        ws.querySelectorAll('.cart-del').forEach((btn) =>
-          btn.addEventListener('click', () => { cart.removeLine(Number(btn.dataset.idx)); renderActiveModule('pos'); })
-        );
-
-        document.getElementById('btn-hold').addEventListener('click', () => { cart.holdCurrentBill(); renderActiveModule('pos'); });
-        document.getElementById('btn-recall').addEventListener('click', () => {
-          const held = cart.getHeldBills();
-          if (held.length) { cart.restoreHeldBill(held[0].holdId); renderActiveModule('pos'); }
-        });
-
-        document.getElementById('btn-checkout').addEventListener('click', async () => {
-          try {
-            const { memoSnapshot } = await cart.checkout({
-              cashPaid: document.getElementById('pay-cash').value,
-              upiPaid: document.getElementById('pay-upi').value,
-              neftPaid: document.getElementById('pay-neft').value,
-              neftUtr: document.getElementById('pay-utr').value
-            });
-            triggerPrintHtml(buildCounterMemoHtml(memoSnapshot, appSettings));
-            await refreshOutboxBadge();
-            renderActiveModule('pos');
-          } catch (err) {
-            alert(err.message);
-          }
-        });
+        await renderPosWorkspace(ws, { session, appSettings, catalog, refreshCatalog: () => refreshCatalog(session.role) });
+      } else if (modId === 'stock') {
+        await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => refreshCatalog(session.role), initialTab: 'items' });
+      } else if (modId === 'purchase') {
+        await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => refreshCatalog(session.role), initialTab: 'purchase' });
+      } else if (modId === 'accounts') {
+        await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'daybook' });
       } else if (modId === 'gst-register') {
         const invoices = await loadSavedGstInvoices();
         ws.innerHTML = `
@@ -311,17 +234,24 @@
       } else if (modId === 'settings') {
         const currentPerms = appSettings.delegate_permissions || [];
         ws.innerHTML = `
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-2xl space-y-6">
-            <h2 class="font-bold text-lg text-emerald-400">Admin Settings, Custom Labels & Delegate Accountant Permissions</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-2xl space-y-6 text-xs">
+            <div class="flex justify-between items-center">
+              <h2 class="font-bold text-lg text-emerald-400">Admin Settings, Security & Delegate Permissions</h2>
+              <button id="btn-force-logout-all" class="bg-rose-600 hover:bg-rose-500 text-white font-bold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div><label class="text-slate-400">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
               <div><label class="text-slate-400">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
-              <div><label class="text-slate-400">Pawn License No</label><input id="set-pawn-lic" value="${appSettings.pawn_license_no || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
+              <div><label class="text-slate-400">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
               <div><label class="text-slate-400">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
             </div>
+            <label class="flex items-center gap-2 bg-slate-800/70 p-2.5 rounded">
+              <input id="set-prev-bal-counter" type="checkbox" ${appSettings.show_prev_bal_counter ? 'checked' : ''} />
+              <span>Show "Prev Bal" Khata badge to Counter Staff (1111)</span>
+            </label>
             <div>
-              <h3 class="text-xs font-bold text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+              <h3 class="font-bold text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
                 ${DELEGATE_PERMISSION_CATALOG.map((p) => `
                   <label class="flex items-center gap-2 bg-slate-800/70 p-2 rounded">
                     <input type="checkbox" class="del-perm-chk" value="${p.key}" ${currentPerms.includes(p.key) ? 'checked' : ''} />
@@ -329,21 +259,39 @@
                   </label>`).join('')}
               </div>
             </div>
+
+            <!-- 2FA TOTP QR PAIRING MOUNT -->
+            <div id="twofa-setup-mount"></div>
+
             <div class="flex justify-between items-center pt-4 border-t border-slate-800">
-              <button id="btn-save-settings" class="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-lg text-xs">Save Settings</button>
-              <button id="btn-sandbox-reset" class="bg-rose-950 text-rose-300 border border-rose-800 px-3 py-2 rounded-lg text-xs">Reset Trial Sandbox Data</button>
+              <button id="btn-save-settings" class="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-lg">Save Settings</button>
+              <button id="btn-sandbox-reset" class="bg-rose-950 text-rose-300 border border-rose-800 px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
             </div>
           </div>`;
 
+        renderTwoFaSetupPanel(document.getElementById('twofa-setup-mount'), {
+          appSettings,
+          onSettingsUpdated: (updated) => { appSettings = updated; }
+        });
+
+        document.getElementById('btn-force-logout-all').addEventListener('click', async () => {
+          if (confirm('Force logout active sessions on all devices immediately?')) {
+            await forceLogoutAllDevices('ADMIN');
+            alert('Global logout kill switch triggered!');
+          }
+        });
+
         document.getElementById('btn-save-settings').addEventListener('click', async () => {
           const checkedPerms = Array.from(ws.querySelectorAll('.del-perm-chk:checked')).map((c) => c.value);
-          appSettings = await saveAppSettings({
+          const saved = await saveAppSettings({
             shop_name: document.getElementById('set-shop-name').value,
             shop_gstin: document.getElementById('set-gstin').value,
-            pawn_license_no: document.getElementById('set-pawn-lic').value,
+            gst_filing_lock_date: document.getElementById('set-lock-date').value || null,
             pin_delegate: document.getElementById('set-del-pin').value,
+            show_prev_bal_counter: document.getElementById('set-prev-bal-counter').checked,
             delegate_permissions: checkedPerms
           });
+          appSettings = { ...appSettings, ...saved, totp_secrets: saved.totp_secrets || appSettings.totp_secrets || {} };
           alert('Settings saved!');
         });
 
@@ -353,12 +301,9 @@
             alert('Trial Sandbox Reset Complete!');
           }
         });
-      } else {
-        ws.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-xl p-6 text-sm text-slate-300">Module <strong>${modId.toUpperCase()}</strong> engine loaded and ready.</div>`;
       }
     }
 
-    // Resume existing session on refresh if valid
     const existing = getSession();
     if (existing && existing.role) {
       await bootWorkspace(existing);

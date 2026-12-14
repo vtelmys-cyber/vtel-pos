@@ -66,7 +66,7 @@ async function generateTotpAtStep(secretBase32, stepCounter) {
 }
 
 export async function verifyTotpCode(secretBase32, token, windowSteps = 1) {
-  if (!secretBase32) return true; // 2FA not enabled for this role
+  if (!secretBase32) return true;
   const cleanToken = String(token || '').replace(/\s+/g, '');
   if (!/^\d{6}$/.test(cleanToken)) return false;
 
@@ -148,33 +148,54 @@ export async function loginWithPin(pin, totpCode = '') {
     return { valid: false, role: null, error: `Locked out. Try again in ${Math.ceil(lock.remainingSec / 60)} min.` };
   }
 
+  const cleanPin = String(pin || '').trim();
+  if (!cleanPin) {
+    return { valid: false, role: null, error: 'Please enter a PIN.' };
+  }
+
   let result = { valid: false, role: null, permissions: [] };
   let sessionVersion = 1;
   let totpSecret = null;
 
   if (supabase && isConfigured() && navigator.onLine) {
-    const { data, error } = await supabase.rpc('verify_role_pin', { p_pin: String(pin).trim() });
-    if (!error && data && data.valid) {
-      result = data;
-      const { data: cfg } = await supabase
-        .from('app_settings')
-        .select('session_version, totp_secrets')
-        .eq('id', 1)
-        .single();
-      if (cfg) {
-        sessionVersion = Number(cfg.session_version || 1);
-        totpSecret = cfg.totp_secrets?.[result.role] || null;
+    try {
+      const { data, error } = await supabase.rpc('verify_role_pin', { p_pin: cleanPin });
+      if (error) {
+        console.error('verify_role_pin RPC error:', error);
+        return {
+          valid: false,
+          role: null,
+          error: `Server error (${error.code || 'RPC'}): ${error.message}`
+        };
       }
+      if (data && data.valid) {
+        result = data;
+        const { data: cfg } = await supabase
+          .from('app_settings')
+          .select('session_version, totp_secrets')
+          .eq('id', 1)
+          .single();
+        if (cfg) {
+          sessionVersion = Number(cfg.session_version || 1);
+          totpSecret = cfg.totp_secrets?.[result.role] || null;
+        }
+      }
+    } catch (err) {
+      console.error('verify_role_pin network exception:', err);
+      return {
+        valid: false,
+        role: null,
+        error: `Connection error: ${err.message || err}`
+      };
     }
   } else {
-    // Offline fallback PINs
     const offlineMap = {
       '1111': { valid: true, role: 'COUNTER', permissions: ROLE_PERMISSIONS.COUNTER },
       '2222': { valid: true, role: 'ACCOUNTANT', permissions: ROLE_PERMISSIONS.ACCOUNTANT },
       '3333': { valid: true, role: 'DELEGATE_ACCOUNTANT', permissions: ['pos', 'stock', 'purchase', 'ledger', 'gst-register', 'gst-accounts', 'service'] },
       '1234': { valid: true, role: 'ADMIN', permissions: ['*'] }
     };
-    result = offlineMap[String(pin).trim()] || result;
+    result = offlineMap[cleanPin] || result;
   }
 
   if (!result.valid) {
@@ -238,7 +259,7 @@ export function canAccessModule(role, moduleKey, customPermissions = null) {
   if (!role) return false;
   if (role === 'ADMIN') return true;
   if (role === 'DELEGATE_ACCOUNTANT') {
-    if (moduleKey === 'settings') return false; // Always blocked from Admin Settings/PINs
+    if (moduleKey === 'settings') return false;
     const perms = Array.isArray(customPermissions)
       ? customPermissions
       : (getSession()?.permissions || ['pos', 'stock', 'purchase', 'ledger', 'gst-register', 'gst-accounts', 'service']);
@@ -253,7 +274,7 @@ export function initIdleAutoLock(onLockCallback, idleMinutes = 15) {
   let timer = null;
   const resetTimer = () => {
     const session = getSession();
-    if (!session || session.role === 'COUNTER') return; // Counter stays persistent
+    if (!session || session.role === 'COUNTER') return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       logout('IDLE_TIMEOUT');
