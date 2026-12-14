@@ -69,12 +69,19 @@
     import { renderStockPurchaseWorkspace } from './ui/stock-purchase-view.js';
     import { renderAccountsDayBookWorkspace } from './ui/accounts-daybook-view.js';
     import { renderTwoFaSetupPanel } from './ui/twofa-setup.js';
+    import {
+      renderGodownReorderWorkspace,
+      renderCorporateReportsWorkspace,
+      renderAdminBatchBSettingsPanel
+    } from './ui/batch-b-workspace.js';
 
     const MODULES = [
       { id: 'pos', label: 'Counter POS' },
       { id: 'stock', label: 'Items & Stock Audit' },
+      { id: 'godowns', label: 'Godowns & Reorder' },
       { id: 'purchase', label: 'Purchase & Edits' },
       { id: 'accounts', label: 'Day Book, Ledger & Excel' },
+      { id: 'reports', label: 'Business Health Reports' },
       { id: 'gst-register', label: 'Saved GST Invoices' },
       { id: 'settings', label: 'Admin Settings' }
     ];
@@ -167,7 +174,9 @@
       stopAutoLock = initIdleAutoLock(() => showPinScreen('Session locked due to inactivity or Ctrl+L.'), 15);
       setInterval(() => { checkSessionVersion().then((ok) => { if (!ok) showPinScreen('Logged out by Admin.'); }); }, 60000);
 
-      const allowed = MODULES.filter((m) => canAccessModule(session.role, m.id, session.permissions));
+      const allowed = MODULES.filter(
+        (m) => (m.id === 'godowns' && session.role === 'COUNTER') || canAccessModule(session.role, m.id, session.permissions)
+      );
       const nav = document.getElementById('module-nav');
       nav.innerHTML = allowed
         .map((m) => `<button data-mod="${m.id}" class="nav-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-600 hover:text-slate-950 font-medium transition">${m.label}</button>`)
@@ -190,10 +199,20 @@
         await renderPosWorkspace(ws, { session, appSettings, catalog, refreshCatalog: () => refreshCatalog(session.role) });
       } else if (modId === 'stock') {
         await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => refreshCatalog(session.role), initialTab: 'items' });
+      } else if (modId === 'godowns') {
+        await renderGodownReorderWorkspace(ws, {
+          session,
+          appSettings,
+          catalog,
+          refreshCatalog: () => refreshCatalog(session.role),
+          onSettingsUpdated: (updated) => { appSettings = updated; }
+        });
       } else if (modId === 'purchase') {
         await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => refreshCatalog(session.role), initialTab: 'purchase' });
       } else if (modId === 'accounts') {
         await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'daybook' });
+      } else if (modId === 'reports') {
+        await renderCorporateReportsWorkspace(ws, { appSettings });
       } else if (modId === 'gst-register') {
         const invoices = await loadSavedGstInvoices();
         ws.innerHTML = `
@@ -234,9 +253,9 @@
       } else if (modId === 'settings') {
         const currentPerms = appSettings.delegate_permissions || [];
         ws.innerHTML = `
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-2xl space-y-6 text-xs">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-3xl space-y-6 text-xs">
             <div class="flex justify-between items-center">
-              <h2 class="font-bold text-lg text-emerald-400">Admin Settings, Security & Delegate Permissions</h2>
+              <h2 class="font-bold text-lg text-emerald-400">Admin Settings, Security & Batch B Controls</h2>
               <button id="btn-force-logout-all" class="bg-rose-600 hover:bg-rose-500 text-white font-bold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -263,13 +282,21 @@
             <!-- 2FA TOTP QR PAIRING MOUNT -->
             <div id="twofa-setup-mount"></div>
 
+            <!-- BATCH B SETTINGS: PRICE MATRIX, PRINT FORMATS, MESSAGING & CARRY-FORWARD ROLLOVER -->
+            <div id="batch-b-settings-mount"></div>
+
             <div class="flex justify-between items-center pt-4 border-t border-slate-800">
-              <button id="btn-save-settings" class="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-lg">Save Settings</button>
+              <button id="btn-save-settings" class="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-lg">Save Core Settings</button>
               <button id="btn-sandbox-reset" class="bg-rose-950 text-rose-300 border border-rose-800 px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
             </div>
           </div>`;
 
         renderTwoFaSetupPanel(document.getElementById('twofa-setup-mount'), {
+          appSettings,
+          onSettingsUpdated: (updated) => { appSettings = updated; }
+        });
+
+        await renderAdminBatchBSettingsPanel(document.getElementById('batch-b-settings-mount'), {
           appSettings,
           onSettingsUpdated: (updated) => { appSettings = updated; }
         });
@@ -291,7 +318,7 @@
             show_prev_bal_counter: document.getElementById('set-prev-bal-counter').checked,
             delegate_permissions: checkedPerms
           });
-          appSettings = { ...appSettings, ...saved, totp_secrets: saved.totp_secrets || appSettings.totp_secrets || {} };
+          appSettings = { ...appSettings, ...saved };
           alert('Settings saved!');
         });
 

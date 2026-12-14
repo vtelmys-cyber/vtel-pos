@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>VTEL POS — Milestone 7 (Batch B) Automated QA Suite</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 24px; }
+    .pass { color: #4ade80; font-weight: 600; }
+    .fail { color: #f87171; font-weight: 700; }
+    li { margin: 8px 0; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h2>VTEL POS — Milestone 7 (Batch B) Automated QA Suite</h2>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import {
+      getPriceListNames,
+      resolveEffectiveUnitPrice,
+      renderCustomPrintHtml
+    } from '../modules/pricing-prints.js';
+    import {
+      submitGodownTransfer,
+      computeAutoReorderSuggestions,
+      renderMessageTemplate,
+      filterCustomersDueForReminder
+    } from '../modules/godown-reorder.js';
+    import {
+      computeProfitabilityAndMarginReport,
+      computeWorkingCapitalAndAgingReport,
+      computeInventoryEfficiencyReport,
+      computeOperationalAndRiskAuditReport,
+      buildExecutiveWorkbookSheets,
+      runPeriodCarryForwardRollover
+    } from '../modules/corporate-reports.js';
+
+    const list = document.getElementById('results');
+    const assert = (cond, msg) => {
+      const li = document.createElement('li');
+      li.className = cond ? 'pass' : 'fail';
+      li.textContent = `${cond ? 'PASS' : 'FAIL'}: ${msg}`;
+      list.appendChild(li);
+      if (!cond) throw new Error(msg);
+    };
+
+    async function runMilestone7Tests() {
+      // 1. Editable Price List Names
+      const names = getPriceListNames({ price_list_names: { TRADE_A: 'VIP Partner' } });
+      assert(
+        names.TRADE_A === 'VIP Partner' && names.TRADE_B === 'Technician Regular',
+        'Editable Price List names merge custom labels with defaults'
+      );
+
+      // 2. Customer Category-Specific Price Matrix Override
+      const customer = { id: 42, shop_name: 'Apex Mobile Fix', customer_type: 'TRADE_C', current_balance: 8500 };
+      const overrides = [{ id: 1, customer_id: 42, item_category: 'COMBO', price_tier: 'TRADE_A' }];
+      const comboProd = {
+        id: 10,
+        category: 'COMBO',
+        model_name: '1+NORD CE3 LITE',
+        price_trade_a: 950,
+        price_trade_b: 1050,
+        price_trade_c: 1150,
+        price_retail: 1400
+      };
+      const resolvedCombo = resolveEffectiveUnitPrice({
+        product: comboProd,
+        customer,
+        categoryOverrides: overrides,
+        priceListNames: names
+      });
+      assert(
+        resolvedCombo.unitPrice === 950 &&
+          resolvedCombo.appliedTier === 'TRADE_A' &&
+          resolvedCombo.tierLabel === 'VIP Partner' &&
+          resolvedCombo.isCategoryOverride === true,
+        'Customer Category Price Matrix overrides default customer tier for matched category'
+      );
+
+      // 3. Customer Category Price Matrix Fallback
+      const batProd = {
+        id: 11,
+        category: 'BATTERY',
+        model_name: 'REDMI NOTE 10 BATTERY',
+        price_trade_a: 320,
+        price_trade_b: 350,
+        price_trade_c: 380,
+        price_retail: 500
+      };
+      const resolvedBat = resolveEffectiveUnitPrice({
+        product: batProd,
+        customer,
+        categoryOverrides: overrides,
+        priceListNames: names
+      });
+      assert(
+        resolvedBat.unitPrice === 380 &&
+          resolvedBat.appliedTier === 'TRADE_C' &&
+          resolvedBat.isCategoryOverride === false,
+        'Customer Category Price Matrix falls back cleanly to default tier when category has no override'
+      );
+
+      // 4. Config-Driven Print Format Customizer + Strict Counter Zero-Leakage
+      const settings = {
+        shop_name: 'VTEL Spares & Service',
+        shop_gstin: '29AABCV1234F1Z5',
+        pawn_license_no: 'PWN-MYS-901',
+        print_formats: {
+          COUNTER_MEMO: {
+            paperWidthMm: 80,
+            headerTitle: 'CUSTOM COUNTER SLIP',
+            footerNote: 'Custom 7-day flex warranty note'
+          }
+        }
+      };
+      const memoHtml = renderCustomPrintHtml({
+        docType: 'COUNTER_MEMO',
+        appSettings: settings,
+        data: {
+          memo_no: 'MEMO-20261214-0001',
+          customer_name: 'Apex Mobile Fix',
+          customer_balance: 8500,
+          gross: 1000,
+          discount: 50,
+          net_payable: 950,
+          paid_amount: 950,
+          items: [{ name: '1+NORD CE3 LITE', qty: 1, actual_price: 950, subtotal: 950 }]
+        }
+      });
+      assert(
+        memoHtml.includes('CUSTOM COUNTER SLIP') &&
+          memoHtml.includes('Custom 7-day flex warranty note') &&
+          !memoHtml.includes('29AABCV1234F1Z5') &&
+          !memoHtml.includes('8500'),
+        'Config-driven Counter Memo applies custom title/footer while enforcing zero GSTIN/Khata leakage'
+      );
+
+      // 5. Non-GST Pawn Pledge Receipt Print Isolation
+      const pawnHtml = renderCustomPrintHtml({
+        docType: 'PAWN_PLEDGE',
+        appSettings: settings,
+        data: {
+          ticket_no: 'PWN-20261214-0001',
+          pledge_date: '2026-12-14',
+          pledger_name: 'Ramesh K',
+          pledger_phone: '9886000001',
+          item_description: 'Gold Ring 22K',
+          gross_weight_grams: 4.25,
+          principal_amount: 18000,
+          monthly_interest_rate: 1.5
+        }
+      });
+      assert(
+        pawnHtml.includes('PWN-MYS-901') &&
+          pawnHtml.includes('4.250 g') &&
+          !pawnHtml.includes('29AABCV1234F1Z5') &&
+          !pawnHtml.includes('CGST'),
+        'Pawn Pledge Receipt includes license/weight and remains strictly isolated from GST fields'
+      );
+
+      // 6. Inter-Godown Transfer Validation Guardrails
+      let sameGodownBlocked = false;
+      try {
+        await submitGodownTransfer({
+          productId: 10,
+          fromGodown: 'MAIN_COUNTER',
+          toGodown: 'MAIN_COUNTER',
+          qty: 2
+        });
+      } catch {
+        sameGodownBlocked = true;
+      }
+      assert(sameGodownBlocked, 'Inter-Godown transfer rejects identical source and destination bins');
+
+      // 7. Auto-Reorder Engine (Negative Stock Priority + Category Lead-Time Days)
+      const reorderList = computeAutoReorderSuggestions({
+        products: [
+          { id: 10, sku_barcode: 'CMB-1', model_name: 'Combo A', category: 'COMBO', actual_stock_qty: -2, cost_price: 800 },
+          { id: 11, sku_barcode: 'BAT-1', model_name: 'Battery B', category: 'BATTERY', actual_stock_qty: 4, cost_price: 250 },
+          { id: 12, sku_barcode: 'CHG-1', model_name: 'Healthy Item', category: 'COMBO', actual_stock_qty: 25, cost_price: 100 }
+        ],
+        salesLast30Days: [
+          { product_id: 10, qty_sold: 30 },
+          { product_id: 11, qty_sold: 15 },
+          { product_id: 12, qty_sold: 15 }
+        ],
+        categoryLeadDays: { COMBO: 4, BATTERY: 12, DEFAULT: 7 },
+        safetyBufferDays: 3
+      });
+      assert(
+        reorderList.length === 2 &&
+          reorderList[0].product_id === 10 &&
+          reorderList[0].urgency === 'CRITICAL_NEGATIVE' &&
+          reorderList[1].product_id === 11 &&
+          reorderList[1].lead_time_days === 12,
+        'Auto-Reorder engine prioritizes negative stock and applies category-specific lead-time days'
+      );
+
+      // 8. SMS / WhatsApp Template & Overdue Reminder Scheduler Filter
+      const renderedMsg = renderMessageTemplate(
+        'Hello {{shop_name}}, reminder from {{my_shop}}: due Rs. {{balance}}.',
+        { shop_name: 'Apex Mobile Fix', my_shop: 'VTEL', balance: '8500.00' }
+      );
+      const dueCusts = filterCustomersDueForReminder(
+        [
+          { id: 1, shop_name: 'Recent Reminded', current_balance: 9000, last_reminded_at: new Date().toISOString() },
+          { id: 2, shop_name: 'Overdue Small', current_balance: 2000, last_reminded_at: null },
+          { id: 3, shop_name: 'Overdue Large', current_balance: 7500, last_reminded_at: '2026-11-01T10:00:00Z' }
+        ],
+        7
+      );
+      assert(
+        renderedMsg === 'Hello Apex Mobile Fix, reminder from VTEL: due Rs. 8500.00.' &&
+          dueCusts.length === 2 &&
+          dueCusts[0].id === 3,
+        'Messaging template substitutes placeholders and reminder filter excludes recently nudged accounts'
+      );
+
+      // 9. Corporate Report Suites A & B (Profitability/Margin + Working Capital/Aging/DSO)
+      const nowIso = '2026-12-14T12:00:00Z';
+      const oldIso = '2026-10-01T12:00:00Z';
+      const dataset = {
+        asOfDate: nowIso,
+        periodDays: 30,
+        products: [
+          { id: 10, sku_barcode: 'CMB-1', model_name: 'Combo A', category: 'COMBO', actual_stock_qty: 5, statutory_stock_qty: 3, defective_stock_qty: 1, cost_price: 800, created_at: oldIso },
+          { id: 13, sku_barcode: 'DEAD-1', model_name: 'Old Display', category: 'COMBO', actual_stock_qty: 4, statutory_stock_qty: 4, defective_stock_qty: 0, cost_price: 600, created_at: oldIso }
+        ],
+        customers: [
+          { id: 1, shop_name: 'Fast Payer', phone: '9000000001', customer_type: 'TRADE_B', current_balance: 3000, updated_at: nowIso },
+          { id: 2, shop_name: 'Old Debtor', phone: '9000000002', customer_type: 'TRADE_C', current_balance: 7000, updated_at: oldIso }
+        ],
+        suppliers: [{ id: 1, name: 'Main Vendor', current_payable: 4000 }],
+        invoices: [
+          { id: 1, invoice_no: 'MEMO-1', net_payable: 5000, paid_amount: 2000, discount: 0, revision_no: 1, last_edit_reason: 'Rate fix', created_at: nowIso }
+        ],
+        invoiceItems: [
+          { product_id: 10, qty: 5, unit_price: 1000, subtotal: 5000, created_at: nowIso }
+        ],
+        purchases: [{ id: 1, net_payable: 4000 }],
+        customerLedger: [
+          { customer_id: 1, txn_type: 'SALE', debit_amount: 3000, credit_amount: 0, created_at: nowIso },
+          { customer_id: 2, txn_type: 'SALE', debit_amount: 7000, credit_amount: 0, created_at: oldIso }
+        ],
+        vendorLedger: [],
+        journalLines: [
+          { account_head: 'Cash Drawer', account_group: 'ASSET', debit_amount: 2000, credit_amount: 0 },
+          { account_head: 'Owner Capital', account_group: 'EQUITY', debit_amount: 0, credit_amount: 7000 }
+        ],
+        securityEvents: [{ is_unknown_device: true, is_off_hours: false, event_type: 'LOGIN_OK' }],
+        pawnTickets: [{ ticket_no: 'PWN-1', pledger_name: 'Ravi', pledger_phone: '9111111111', principal_amount: 12000, status: 'ACTIVE' }],
+        serviceJobs: [{ job_no: 'JOB-1', status: 'DIAGNOSED' }]
+      };
+
+      const prof = computeProfitabilityAndMarginReport(dataset);
+      const wc = computeWorkingCapitalAndAgingReport(dataset);
+      assert(
+        prof.netSales === 5000 &&
+          prof.cashBankSales === 2000 &&
+          prof.creditSales === 3000 &&
+          prof.grossProfit === 1000 &&
+          wc.totalReceivables === 10000 &&
+          wc.agingBuckets['0-15d'] === 3000 &&
+          wc.agingBuckets['60+d'] === 7000 &&
+          wc.dsoDays === 60,
+        'Corporate Suites A & B compute split cash/credit margin, Khata aging buckets, and DSO accurately'
+      );
+
+      // 10. Corporate Report Suites C & D (ABC, GMROI, Dead Stock, RTV & Risk Audits)
+      const invRep = computeInventoryEfficiencyReport(dataset);
+      const riskRep = computeOperationalAndRiskAuditReport(dataset);
+      assert(
+        invRep.items[0].abc_class === 'A' &&
+          invRep.deadStock60Count === 1 &&
+          invRep.deadStockCapital === 2400 &&
+          invRep.totalDefectiveValue === 800 &&
+          riskRep.editedInvoicesCount === 1 &&
+          riskRep.activePawnPrincipal === 12000 &&
+          riskRep.openServiceJobs === 1,
+        'Corporate Suites C & D classify ABC stock, dead stock capital, RTV value, and operational risks'
+      );
+
+      // 11. Multi-Sheet Executive Business Health Pack Builder
+      const pack = buildExecutiveWorkbookSheets(dataset, settings);
+      const sheetNames = Object.keys(pack.sheets);
+      assert(
+        sheetNames.length === 5 &&
+          pack.reports.fin.sumDr === pack.reports.fin.sumCr &&
+          pack.sheets['3_Closing_Balances'].length === 5,
+        'Executive Business Health Pack builds all 5 sheets with balanced Trial Balance'
+      );
+
+      // 12. Period-End Carry-Forward Rollover Confirmation Phrase Guardrail
+      let purgeBlocked = false;
+      try {
+        await runPeriodCarryForwardRollover({
+          mode: 'IN_PLACE_PURGE',
+          periodLabel: 'FY-2026-27',
+          confirmPhrase: 'wrong phrase'
+        });
+      } catch {
+        purgeBlocked = true;
+      }
+      assert(purgeBlocked, 'Period-End Rollover blocks IN_PLACE_PURGE without exact "CONFIRM ROLLOVER" phrase');
+    }
+
+    runMilestone7Tests().catch(console.error);
+  </script>
+</body>
+</html>

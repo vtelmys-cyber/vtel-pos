@@ -12,7 +12,13 @@ import {
   buildBalanceAlertMessage,
   buildWhatsAppDispatchUrl
 } from '../modules/pos.js';
-import { buildCounterMemoHtml, triggerPrintHtml } from '../prints/thermal-80mm.js';
+import {
+  getPriceListNames,
+  loadCustomerCategoryMatrix,
+  resolveEffectiveUnitPrice,
+  renderCustomPrintHtml
+} from '../modules/pricing-prints.js';
+import { triggerPrintHtml } from '../prints/thermal-80mm.js';
 
 const HELD_BILLS_KEY = 'vtel_held_bills_v2';
 
@@ -27,8 +33,18 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
   const cart = new PosCartEngine();
   let customers = [];
   let selectedCustomer = null;
+  let categoryOverrides = [];
   let upiSplits = [{ account_label: 'Default UPI', amount: 0, utr_ref: '' }];
   let keystrokeTimes = [];
+
+  async function refreshCustomerOverrides() {
+    if (!selectedCustomer?.id) { categoryOverrides = []; return; }
+    try {
+      categoryOverrides = await loadCustomerCategoryMatrix(selectedCustomer.id);
+    } catch {
+      categoryOverrides = [];
+    }
+  }
 
   if (supabase && isConfigured()) {
     const { data } = await supabase.from('customers').select('*').order('shop_name');
@@ -38,14 +54,28 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
     customers = [{ id: 1, shop_name: 'Walk-in Cash Customer', phone: '9999999999', customer_type: 'RETAIL', current_balance: 0 }];
   }
   selectedCustomer = customers[0];
+  await refreshCustomerOverrides();
 
   const showPrevBal = canViewPrevBalance(session.role, appSettings);
   const labels = appSettings.column_labels || { model_name: 'Model / Item', qty: 'Qty', rate: 'Rate', amount: 'Amount' };
+  const tierNames = getPriceListNames(appSettings);
+
+  function addProductWithMatrix(product, qty = 1) {
+    const resolved = resolveEffectiveUnitPrice({
+      product,
+      customer: selectedCustomer,
+      categoryOverrides,
+      priceListNames: tierNames
+    });
+    cart.addItem(product, resolved.appliedTier, qty);
+  }
 
   function draw() {
     const summary = cart.getSummary();
     const heldList = getHeldBills();
     const bal = Number(selectedCustomer?.current_balance || 0);
+    const activeTierCode = selectedCustomer?.customer_type || 'RETAIL';
+    const activeTierLabel = tierNames[activeTierCode] || activeTierCode;
 
     container.innerHTML = `
       <div class="space-y-4">
@@ -66,12 +96,8 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
             <div class="flex flex-wrap items-center gap-2 pb-2 border-b border-slate-800">
               <div class="relative flex-1 min-w-[220px]">
                 <input id="cust-search-input" type="text"
-                  value="${selectedCustomer ? `${selectedCustomer.shop_name} (${selectedCustomer.phone})` : ''}"
-                  placeholder="Search Customer by Name or Phone..."
-                  class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-semibold text-emerald-300" />
-                <div id="cust-dropdown" class="hidden absolute left-0 right-0 mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-20 max-h-44 overflow-y-auto text-xs"></div>
-              </div>
-              <span class="text-[11px] px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300">${selectedCustomer?.customer_type || 'RETAIL'}</span>
+                  value="${selectedCustomer ? `${selectedCustomer.shop_name} (${selectedCustomer.phone})` : ''}" placeholder="Search Customer by Name or Phone..." class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-semibold text-emerald-300" /> <div id="cust-dropdown" class="hidden absolute left-0 right-0 mt-1 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-20 max-h-44 overflow-y-auto text-xs"></div> </div> <span class="text-[11px] px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300" title="Default Price List"> ${activeTierLabel}${categoryOverrides.length ? ` (+${categoryOverrides.length} Cat Override)` : ''}
+              </span>
               ${showPrevBal ? `
                 <span class="text-xs font-bold px-2.5 py-1 rounded-lg ${bal > 0 ? 'bg-amber-950 text-amber-300 border border-amber-700' : 'bg-emerald-950 text-emerald-300 border border-emerald-800'}">
                   Prev Bal: ₹${bal.toFixed(2)}
@@ -84,10 +110,10 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
               <input id="qc-name" placeholder="Shop / Customer Name *" class="bg-slate-900 border border-slate-700 rounded px-2 py-1.5" />
               <input id="qc-phone" placeholder="10-Digit Phone *" class="bg-slate-900 border border-slate-700 rounded px-2 py-1.5" />
               <select id="qc-type" class="bg-slate-900 border border-slate-700 rounded px-2 py-1.5">
-                <option value="TRADE_A">TRADE_A</option>
-                <option value="TRADE_B" selected>TRADE_B</option>
-                <option value="TRADE_C">TRADE_C</option>
-                <option value="RETAIL">RETAIL</option>
+                <option value="TRADE_A">${tierNames.TRADE_A}</option>
+                <option value="TRADE_B" selected>${tierNames.TRADE_B}</option>
+                <option value="TRADE_C">${tierNames.TRADE_C}</option>
+                <option value="RETAIL">${tierNames.RETAIL}</option>
               </select>
               <button id="btn-save-quick-cust" class="bg-emerald-500 text-slate-950 font-bold rounded px-3 py-1.5">Save & Select</button>
             </div>
@@ -119,7 +145,7 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
                     : summary.lines.map((l, idx) => `
                       <tr class="border-b border-slate-800/60 ${idx === cart.selectedIndex ? 'bg-slate-800/50' : ''}">
                         <td class="py-2 font-medium cursor-pointer select-row" data-idx="${idx}">
-                          ${l.name} ${l.qty < 0 ? '<span class="text-rose-400 font-bold">[RET]</span>' : ''}
+                          ${l.name}${l.qty < 0 ? '<span class="text-rose-400 font-bold">[RET]</span>' : ''}
                         </td>
                         <td class="py-2 text-center">
                           <input data-idx="${idx}" class="cart-qty w-16 text-center bg-slate-800 border border-slate-700 rounded py-1" type="number" value="${l.qty}" />
@@ -189,7 +215,7 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
 
             <div class="space-y-2">
               <button id="btn-save-print" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-2.5 rounded-xl text-sm">
-                F5: Save & Print Memo (80mm)
+                F5: Save & Print Memo
               </button>
               <div class="grid grid-cols-3 gap-1.5 text-xs">
                 <button id="btn-save-est" class="bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 py-2 rounded-lg font-semibold">Estimate</button>
@@ -214,11 +240,15 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
       const hits = quickLookupProducts(catalog, q, 6);
       qlRes.classList.remove('hidden');
       qlRes.innerHTML = hits.length
-        ? hits.map((h) => `
-            <div class="bg-slate-800 border border-slate-700 rounded-lg p-2">
-              <div class="font-bold text-white">${h.model_name} <span class="text-slate-400 font-normal">(${h.variant_grade})</span></div>
-              <div class="text-emerald-400 mt-0.5">Stock: <strong>${h.stock_qty}</strong> | A:₹${h.price_trade_a} B:₹${h.price_trade_b} C:₹${h.price_trade_c} R:₹${h.price_retail}</div>
-            </div>`).join('')
+        ? hits.map((h) => {
+            const eff = resolveEffectiveUnitPrice({ product: h, customer: selectedCustomer, categoryOverrides, priceListNames: tierNames });
+            return `
+              <div class="bg-slate-800 border border-slate-700 rounded-lg p-2">
+                <div class="font-bold text-white">${h.model_name} <span class="text-slate-400 font-normal">(${h.variant_grade})</span></div>
+                <div class="text-emerald-400 mt-0.5">Stock: <strong>${h.stock_qty}</strong> | Your Rate (${eff.tierLabel}): <strong>₹${eff.unitPrice}</strong></div>
+                <div class="text-[11px] text-slate-400">A:₹${h.price_trade_a} B:₹${h.price_trade_b} C:₹${h.price_trade_c} R:₹${h.price_retail}</div>
+              </div>`;
+          }).join('')
         : `<div class="text-slate-400">No matching SKU found.</div>`;
     });
 
@@ -231,12 +261,13 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
       custDrop.innerHTML = matches.map((c) => `
         <button data-cid="${c.id}" class="pick-cust w-full text-left px-3 py-2 hover:bg-slate-700 flex justify-between">
           <span><strong>${c.shop_name}</strong> (${c.phone})</span>
-          <span class="text-slate-400">${c.customer_type}</span>
+          <span class="text-slate-400">${tierNames[c.customer_type] || c.customer_type}</span>
         </button>`).join('');
       custDrop.querySelectorAll('.pick-cust').forEach((b) => {
-        b.addEventListener('click', () => {
+        b.addEventListener('click', async () => {
           selectedCustomer = customers.find((c) => String(c.id) === b.dataset.cid);
           custDrop.classList.add('hidden');
+          await refreshCustomerOverrides();
           draw();
         });
       });
@@ -255,6 +286,7 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
         });
         customers.unshift(res.data);
         selectedCustomer = res.data;
+        await refreshCustomerOverrides();
         draw();
       } catch (err) { alert(err.message); }
     });
@@ -269,14 +301,14 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
         keystrokeTimes = [];
         const exact = findProductByBarcode(catalog, mode.query);
         if (exact) {
-          cart.addItem(exact, selectedCustomer?.customer_type || 'TRADE_B', 1);
+          addProductWithMatrix(exact, 1);
           draw();
           container.querySelector('#pos-omnibox')?.focus();
           return;
         }
         const hits = searchDirectSkuCatalog(catalog, mode.query, 1);
         if (hits.length === 1) {
-          cart.addItem(hits[0], selectedCustomer?.customer_type || 'TRADE_B', 1);
+          addProductWithMatrix(hits[0], 1);
           draw();
           container.querySelector('#pos-omnibox')?.focus();
         }
@@ -289,15 +321,18 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
       const q = omni.value.trim();
       if (!q) { omniBox.innerHTML = ''; return; }
       const hits = searchDirectSkuCatalog(catalog, q, 8);
-      omniBox.innerHTML = hits.map((p) => `
-        <button data-pid="${p.id}" class="pick-sku w-full text-left bg-slate-800/80 hover:bg-slate-700 px-3 py-2 rounded-lg flex justify-between text-xs">
-          <span><strong>${p.model_name}</strong> <span class="text-slate-400">(${p.variant_grade || 'STD'}) [${p.sku_barcode}]</span></span>
-          <span>Stock: <strong>${p.actual_stock_qty ?? p.stock_qty ?? 0}</strong> | ₹${p.price_trade_b}</span>
-        </button>`).join('');
+      omniBox.innerHTML = hits.map((p) => {
+        const eff = resolveEffectiveUnitPrice({ product: p, customer: selectedCustomer, categoryOverrides, priceListNames: tierNames });
+        return `
+          <button data-pid="${p.id}" class="pick-sku w-full text-left bg-slate-800/80 hover:bg-slate-700 px-3 py-2 rounded-lg flex justify-between text-xs">
+            <span><strong>${p.model_name}</strong> <span class="text-slate-400">(${p.variant_grade || 'STD'}) [${p.sku_barcode}]</span></span>
+            <span>Stock: <strong>${p.actual_stock_qty ?? p.stock_qty ?? 0}</strong> | ₹${eff.unitPrice}${eff.isCategoryOverride ? ' ★' : ''}</span>
+          </button>`;
+      }).join('');
       omniBox.querySelectorAll('.pick-sku').forEach((btn) => {
         btn.addEventListener('click', () => {
           const item = catalog.find((x) => String(x.id) === btn.dataset.pid);
-          if (item) { cart.addItem(item, selectedCustomer?.customer_type || 'TRADE_B', 1); draw(); }
+          if (item) { addProductWithMatrix(item, 1); draw(); }
         });
       });
     });
@@ -361,15 +396,20 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
         });
 
         const totalPaid = cash + neft + (res.upiCalc?.totalUpi || 0);
-        triggerPrintHtml(buildCounterMemoHtml({
-          memo_no: res.memo_no || 'MEMO',
-          customer_name: selectedCustomer.shop_name,
-          items: summary.lines,
-          gross: summary.gross,
-          discount: summary.invoiceDiscountAmount + summary.totalLineDiscount,
-          net_payable: summary.netPayable,
-          paid_amount: totalPaid
-        }, appSettings));
+        triggerPrintHtml(renderCustomPrintHtml({
+          docType: 'COUNTER_MEMO',
+          appSettings,
+          data: {
+            memo_no: res.memo_no || 'MEMO',
+            customer_name: selectedCustomer.shop_name,
+            customer_phone: selectedCustomer.phone,
+            items: summary.lines,
+            gross: summary.gross,
+            discount: summary.invoiceDiscountAmount + summary.totalLineDiscount,
+            net_payable: summary.netPayable,
+            paid_amount: totalPaid
+          }
+        }));
 
         if (sendMsg && selectedCustomer.phone) {
           const newBal = Number(selectedCustomer.current_balance || 0) + (summary.netPayable - totalPaid);
@@ -405,7 +445,7 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
     container.querySelector('#btn-load-estimates').addEventListener('click', async () => {
       const ests = await listOpenEstimates();
       if (!ests.length) return alert('No open estimates found.');
-      const pick = prompt(`Open Estimates:\n${ests.map((e, i) => `${i + 1}. ${e.estimate_no} — ${e.customer_name} (₹${e.net_amount})`).join('\n')}\n\nEnter number to load into cart:`);
+      const pick = prompt(`Open Estimates:\n${ests.map((e, i) => `${i + 1}.${e.estimate_no} — ${e.customer_name} (₹${e.net_amount})`).join('\n')}\n\nEnter number to load into cart:`);
       const idx = Number(pick) - 1;
       if (ests[idx]) {
         cart.clear();
@@ -425,12 +465,13 @@ export async function renderPosWorkspace(container, { session, appSettings, cata
       draw();
     });
 
-    container.querySelector('#btn-pick-held').addEventListener('click', () => {
+    container.querySelector('#btn-pick-held').addEventListener('click', async () => {
       const list = getHeldBills();
       if (!list.length) return alert('No held bills.');
       const restored = list.pop();
       saveHeldBills(list);
       selectedCustomer = restored.customer || selectedCustomer;
+      await refreshCustomerOverrides();
       cart.items = restored.items || [];
       cart.invoiceDiscount = restored.disc || 0;
       draw();

@@ -4,10 +4,12 @@ import { DEFAULT_SETTINGS } from '../config/defaults.js';
 export const DELEGATE_PERMISSION_CATALOG = [
   { key: 'pos', label: 'Counter POS & Consolidated Memos' },
   { key: 'stock', label: 'Actual Physical Shelf Stock & Transfers' },
+  { key: 'godowns', label: 'Inter-Godown Stock Transfers' },
   { key: 'purchase', label: 'Purchases & Negative-Stock Reconciliation' },
   { key: 'ledger', label: 'True Customer Khata, Receipts & Vendor Payouts' },
   { key: 'gst-register', label: 'Saved GST Register & Tax Prints' },
   { key: 'gst-accounts', label: 'Consolidated & Statutory Final Accounts' },
+  { key: 'reports', label: 'Corporate Business Health Reports & Executive Pack' },
   { key: 'service', label: 'Repair Job Cards' },
   { key: 'pawn', label: 'Non-GST Pawn Broking Module' }
 ];
