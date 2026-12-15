@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="./manifest.json" />
   <title>VTEL POS & Accounting PWA</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -39,6 +41,7 @@
         <span id="role-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700"></span>
       </div>
       <div class="flex items-center gap-2 text-xs">
+        <button id="btn-install-pwa" class="hidden bg-sky-600 hover:bg-sky-500 text-white font-semibold px-3 py-1.5 rounded-lg">Install App</button>
         <span id="net-status" class="px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Online</span>
         <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-700">0 Queued</span>
         <button id="btn-logout" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-700">Switch Role / Lock</button>
@@ -90,6 +93,25 @@
     let catalog = [];
     let stopAutoLock = null;
     let currentModule = 'pos';
+    let deferredInstallPrompt = null;
+
+    // PWA Install Prompt & Service Worker Registration
+    const installBtn = document.getElementById('btn-install-pwa');
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      installBtn.classList.remove('hidden');
+    });
+    installBtn.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      installBtn.classList.add('hidden');
+    });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW registration skipped:', err));
+    }
 
     onNetworkChange(async (online) => {
       const el = document.getElementById('net-status');
