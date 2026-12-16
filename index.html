@@ -16,9 +16,9 @@
       --bg-canvas: #f8fafc;
       --bg-surface: #ffffff;
       --bg-muted: #f1f5f9;
-      --border-subtle: #e2e8f0;
+      --border-subtle: #cbd5e1;
       --text-primary: #0f172a;
-      --text-secondary: #475569;
+      --text-secondary: #334155;
     }
     html.dark {
       --bg-canvas: #0b1120;
@@ -36,16 +36,50 @@
     .surface-card {
       background-color: var(--bg-surface);
       border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
     }
     .surface-muted {
       background-color: var(--bg-muted);
       border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+    }
+    /* High-contrast daylight fixes for radio buttons, labels, tabs & legacy light-text classes */
+    html:not(.dark) #workspace label,
+    html:not(.dark) #workspace .text-slate-200,
+    html:not(.dark) #workspace .text-slate-300,
+    html:not(.dark) #workspace .text-gray-200,
+    html:not(.dark) #workspace .text-gray-300 {
+      color: #0f172a !important;
+    }
+    html:not(.dark) #workspace button.bg-slate-800,
+    html:not(.dark) #workspace button.bg-gray-800 {
+      background-color: #e2e8f0 !important;
+      color: #0f172a !important;
+      border: 1px solid #cbd5e1 !important;
+    }
+    html:not(.dark) #workspace button.bg-slate-800:hover,
+    html:not(.dark) #workspace button.bg-gray-800:hover {
+      background-color: #4f46e5 !important;
+      color: #ffffff !important;
+    }
+    html:not(.dark) #workspace input,
+    html:not(.dark) #workspace select,
+    html:not(.dark) #workspace textarea {
+      background-color: #ffffff;
+      color: #0f172a;
+      border-color: #cbd5e1;
+    }
+    input[type="radio"] {
+      accent-color: #4f46e5;
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
     }
   </style>
 </head>
 <body class="min-h-screen font-sans antialiased">
 
-  <!-- PIN + 2FA LOGIN OVERLAY -->
+  <!-- BLIND PIN + 2FA LOGIN OVERLAY (NO ROLE NAMES OR IDS SHOWN) -->
   <div id="pin-screen" class="fixed inset-0 bg-slate-100 dark:bg-slate-950 flex items-center justify-center z-50 p-4">
     <div class="surface-card rounded-2xl p-8 w-full max-w-sm shadow-xl text-center">
       <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 mb-3">
@@ -53,22 +87,22 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
       </div>
-      <div class="text-xl font-bold tracking-tight">VTEL POS <span class="text-[10px] font-normal text-slate-400">v1.4.2</span></div>
-      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
+      <div class="text-xl font-bold tracking-tight">VTEL POS</div>
+      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter Passcode to Unlock</p>
 
       <input id="pin-input" type="password" maxlength="6" placeholder="••••" autofocus
         onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
         class="mt-5 w-full text-center text-2xl tracking-[0.5em] surface-muted rounded-xl py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
 
       <div id="totp-box" class="hidden mt-3">
-        <input id="totp-input" type="text" maxlength="6" inputmode="numeric" placeholder="6-Digit Authenticator 2FA Code"
+        <input id="totp-input" type="text" maxlength="6" inputmode="numeric" placeholder="6-Digit Authenticator Code"
           onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
           class="w-full text-center text-base tracking-[0.35em] surface-muted rounded-xl py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
       </div>
 
       <button id="pin-submit" type="button" onclick="window.__vtelUnlock()"
         class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition cursor-pointer">
-        Unlock System
+        Unlock
       </button>
       <p id="pin-error" class="text-rose-600 text-xs mt-3 hidden font-medium break-words"></p>
     </div>
@@ -82,7 +116,6 @@
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
           <span class="font-bold text-base tracking-tight" id="header-shop-name">VTEL Spares & Service</span>
         </div>
-        <span id="role-badge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-200 border border-slate-700"></span>
       </div>
       <div class="flex items-center gap-2 text-xs">
         <span id="net-status" class="px-2.5 py-1 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-800 font-medium">Online</span>
@@ -93,7 +126,7 @@
         </button>
         <button id="btn-logout" type="button" onclick="window.__vtelLogout()"
           class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 font-medium transition">
-          Switch Role / Lock
+          Lock
         </button>
       </div>
     </header>
@@ -109,6 +142,22 @@
       const SESSION_KEY = 'vtel_active_session';
       window.__vtelMemSession = null;
 
+      // Global fix for "050" / leading-zero issue when clicking into numeric inputs
+      document.addEventListener('focusin', function (e) {
+        const el = e.target;
+        if (el && el.tagName === 'INPUT' && el.type === 'number') {
+          setTimeout(function () {
+            try { el.select(); } catch (err) {}
+          }, 0);
+        }
+      });
+      document.addEventListener('input', function (e) {
+        const el = e.target;
+        if (el && el.tagName === 'INPUT' && el.type === 'number' && el.value.length > 1 && el.value.startsWith('0') && !el.value.startsWith('0.')) {
+          el.value = el.value.replace(/^0+/, '') || '0';
+        }
+      });
+
       function showPinError(msg) {
         const el = document.getElementById('pin-error');
         if (!el) return;
@@ -119,10 +168,6 @@
           el.classList.add('hidden');
         }
       }
-
-      window.onerror = function (msg, src, line) {
-        showPinError('Script error: ' + msg + ' (line ' + line + ')');
-      };
 
       // Theme setup
       try {
@@ -145,54 +190,6 @@
         syncThemeLabel();
       };
 
-      // --- NATIVE WEB CRYPTO RFC-6238 TOTP VERIFIER (Zero CDN dependency) ---
-      function base32ToBytes(b32) {
-        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-        const clean = String(b32 || '').replace(/=+$/, '').replace(/\s+/g, '').toUpperCase();
-        let bits = '';
-        for (let i = 0; i < clean.length; i++) {
-          const val = alphabet.indexOf(clean[i]);
-          if (val >= 0) bits += val.toString(2).padStart(5, '0');
-        }
-        const bytes = new Uint8Array(Math.floor(bits.length / 8));
-        for (let i = 0; i < bytes.length; i++) {
-          bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
-        }
-        return bytes;
-      }
-
-      async function verifyTotpCode(secretBase32, userCode, windowSteps = 1) {
-        const code = String(userCode || '').trim();
-        if (!/^\d{6}$/.test(code)) return false;
-        const keyBytes = base32ToBytes(secretBase32);
-        if (!keyBytes.length) return false;
-
-        const cryptoKey = await crypto.subtle.importKey(
-          'raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']
-        );
-        const nowCounter = Math.floor(Date.now() / 1000 / 30);
-
-        for (let offset = -windowSteps; offset <= windowSteps; offset++) {
-          const counter = nowCounter + offset;
-          const buf = new ArrayBuffer(8);
-          const view = new DataView(buf);
-          view.setUint32(0, Math.floor(counter / 0x100000000));
-          view.setUint32(4, counter >>> 0);
-
-          const sig = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, buf));
-          const pos = sig[sig.length - 1] & 0x0f;
-          const binary =
-            ((sig[pos] & 0x7f) << 24) |
-            ((sig[pos + 1] & 0xff) << 16) |
-            ((sig[pos + 2] & 0xff) << 8) |
-            (sig[pos + 3] & 0xff);
-          const otp = String(binary % 1000000).padStart(6, '0');
-          if (otp === code) return true;
-        }
-        return false;
-      }
-
-      // --- DIRECT SUPABASE REST HELPER ---
       async function supaRest(path, options = {}) {
         const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
           method: options.method || 'GET',
@@ -234,13 +231,6 @@
         }
       }
 
-      const FALLBACK_ROLES = {
-        '1111': { role: 'COUNTER', permissions: ['pos', 'stock', 'godowns', 'service', 'gst-register'] },
-        '2222': { role: 'ACCOUNTANT', permissions: ['gst-register', 'accounts'] },
-        '3333': { role: 'DELEGATE_ACCOUNTANT', permissions: ['pos', 'stock', 'godowns', 'purchase', 'accounts', 'gst-register', 'reports'] },
-        '1234': { role: 'ADMIN', permissions: ['*'] }
-      };
-
       const MODULES = [
         { id: 'pos', label: 'Counter POS' },
         { id: 'stock', label: 'Items & Stock Audit' },
@@ -262,7 +252,7 @@
         if (session.role === 'COUNTER') return ['pos', 'stock', 'godowns', 'service', 'gst-register'].includes(modId);
         if (session.role === 'ACCOUNTANT') return ['gst-register', 'accounts'].includes(modId);
         if (session.role === 'DELEGATE_ACCOUNTANT') {
-          const perms = Array.isArray(session.permissions) ? session.permissions : FALLBACK_ROLES['3333'].permissions;
+          const perms = Array.isArray(session.permissions) ? session.permissions : [];
           return perms.includes(modId) || (modId === 'accounts' && (perms.includes('ledger') || perms.includes('gst-accounts')));
         }
         return false;
@@ -288,11 +278,25 @@
           }
         } catch (err) {}
 
-        // Direct REST fallback if esm.sh is slow
         try {
           const src = role === 'COUNTER' ? 'view_pos_catalog' : 'products';
-          const rows = await supaRest(src + '?select=*&limit=2000');
-          catalog = Array.isArray(rows) ? rows : [];
+          let all = [];
+          let from = 0;
+          while (true) {
+            const res = await fetch(SUPABASE_URL + '/rest/v1/' + src + '?select=*&order=model_name.asc', {
+              headers: {
+                apikey: SUPABASE_ANON_KEY,
+                Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+                Range: from + '-' + (from + 999)
+              }
+            });
+            const batch = await res.json();
+            if (!Array.isArray(batch)) break;
+            all = all.concat(batch);
+            if (batch.length < 1000) break;
+            from += 1000;
+          }
+          catalog = all;
         } catch (e) {
           catalog = [];
         }
@@ -302,14 +306,14 @@
         document.querySelectorAll('#module-nav .nav-btn').forEach((btn) => {
           btn.className = btn.dataset.mod === modId
             ? 'nav-btn px-3 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white shadow-2xs transition'
-            : 'nav-btn px-3 py-1.5 rounded-lg font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
+            : 'nav-btn px-3 py-1.5 rounded-lg font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
         });
 
         const ws = document.getElementById('workspace');
         const session = readSession();
         if (!session) return window.__vtelLogout();
 
-        ws.innerHTML = '<div class="surface-card rounded-xl p-6 text-xs text-slate-500">Loading ' + modId + '...</div>';
+        ws.innerHTML = '<div class="surface-card rounded-xl p-6 text-xs text-slate-500">Loading...</div>';
 
         try {
           if (modId === 'pos') {
@@ -330,49 +334,13 @@
             await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => loadCatalogSafe(session.role), initialTab: 'purchase' });
           } else if (modId === 'accounts') {
             const { renderAccountsDayBookWorkspace } = await import('./ui/accounts-daybook-view.js');
-            await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'daybook' });
+            await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'SALES' });
           } else if (modId === 'reports') {
             const { renderCorporateReportsWorkspace } = await import('./ui/batch-b-workspace.js');
             await renderCorporateReportsWorkspace(ws, { appSettings });
           } else if (modId === 'gst-register') {
-            const { loadSavedGstInvoices, generateGstr1Csv } = await import('./modules/gst-accounts.js');
-            const { buildGstTaxInvoiceHtml, triggerPrintHtml } = await import('./prints/thermal-80mm.js');
-            const invoices = await loadSavedGstInvoices();
-            ws.innerHTML = `
-              <div class="surface-card rounded-xl p-5 shadow-2xs">
-                <div class="flex justify-between items-center mb-4">
-                  <h2 class="font-bold text-base text-indigo-600 dark:text-indigo-400">Saved GST Invoices Register</h2>
-                  <button id="btn-export-gstr1" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs">Export GSTR-1 CSV</button>
-                </div>
-                <table class="w-full text-xs text-left tabular-nums">
-                  <thead><tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500"><th>GST Invoice No</th><th>Customer</th><th>GSTIN</th><th>Taxable</th><th>Grand Total</th><th>Action</th></tr></thead>
-                  <tbody>
-                    ${invoices.map((inv, i) => `
-                      <tr class="border-b border-slate-100 dark:border-slate-800/60">
-                        <td class="py-2.5 font-semibold">${inv.gst_invoice_no}</td>
-                        <td class="py-2.5">${inv.customer_name}</td>
-                        <td class="py-2.5">${inv.customer_gstin || 'B2C'}</td>
-                        <td class="py-2.5">₹${Number(inv.taxable_total).toFixed(2)}</td>
-                        <td class="py-2.5 font-bold">₹${Number(inv.gst_grand_total).toFixed(2)}</td>
-                        <td class="py-2.5"><button data-idx="${i}" type="button" class="print-gst surface-muted px-2.5 py-1 rounded-md">Print Tax Invoice</button></td>
-                      </tr>`).join('')}
-                  </tbody>
-                </table>
-              </div>`;
-            ws.querySelectorAll('.print-gst').forEach((btn) =>
-              btn.addEventListener('click', () => {
-                const inv = invoices[Number(btn.dataset.idx)];
-                triggerPrintHtml(buildGstTaxInvoiceHtml(inv, inv.gst_invoice_items || [], appSettings));
-              })
-            );
-            document.getElementById('btn-export-gstr1')?.addEventListener('click', () => {
-              const csv = generateGstr1Csv(invoices);
-              const blob = new Blob([csv], { type: 'text/csv' });
-              const a = document.createElement('a');
-              a.href = URL.createObjectURL(blob);
-              a.download = 'GSTR1_VTEL_' + new Date().toISOString().slice(0, 10) + '.csv';
-              a.click();
-            });
+            const { renderAccountsDayBookWorkspace } = await import('./ui/accounts-daybook-view.js');
+            await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'GST_INVOICES' });
           } else if (modId === 'settings') {
             const setMod = await import('./modules/settings.js');
             const currentPerms = appSettings.delegate_permissions || [];
@@ -384,17 +352,17 @@
                   <button id="btn-force-logout-all" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div><label class="text-slate-500 font-medium">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-                  <div><label class="text-slate-500 font-medium">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-                  <div><label class="text-slate-500 font-medium">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-                  <div><label class="text-slate-500 font-medium">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="font-medium">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="font-medium">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="font-medium">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="font-medium">Delegate Passcode</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
                 </div>
                 <label class="flex items-center gap-2 surface-muted p-2.5 rounded-lg">
                   <input id="set-prev-bal-counter" type="checkbox" ${appSettings.show_prev_bal_counter ? 'checked' : ''} />
-                  <span>Show "Prev Bal" Khata badge to Counter Staff (1111)</span>
+                  <span>Show "Prev Bal" Khata badge on Counter POS</span>
                 </label>
                 <div>
-                  <h3 class="font-bold text-slate-600 dark:text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
+                  <h3 class="font-bold mb-2">Delegate Allowed Modules:</h3>
                   <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
                     ${permList.map((p) => `
                       <label class="flex items-center gap-2 surface-muted p-2 rounded-lg">
@@ -449,8 +417,8 @@
         } catch (modErr) {
           ws.innerHTML = `
             <div class="surface-card rounded-xl p-6 text-xs space-y-2 border-rose-300">
-              <div class="font-bold text-rose-600 text-sm">Module Error (${modId})</div>
-              <p class="text-slate-600 dark:text-slate-300">${modErr.message}</p>
+              <div class="font-bold text-rose-600 text-sm">Module Error</div>
+              <p>${modErr.message}</p>
             </div>`;
         }
       }
@@ -458,7 +426,11 @@
       async function bootWorkspace(session) {
         document.getElementById('pin-screen').classList.add('hidden');
         document.getElementById('app-shell').classList.remove('hidden');
-        document.getElementById('role-badge').textContent = session.role;
+
+        try {
+          const safeCfg = await supaRest('rpc/get_safe_app_settings', { method: 'POST', body: {} });
+          if (safeCfg) appSettings = { ...appSettings, ...safeCfg };
+        } catch (e) {}
         document.getElementById('header-shop-name').textContent = appSettings.shop_name || 'VTEL Spares & Service';
 
         await loadCatalogSafe(session.role);
@@ -484,84 +456,48 @@
         const totp = String(document.getElementById('totp-input').value || '').trim();
 
         if (!pin) {
-          showPinError('Please enter your PIN.');
+          showPinError('Enter passcode.');
           return;
         }
 
         btn.disabled = true;
-        btn.textContent = 'Checking PIN & 2FA...';
+        btn.textContent = 'Verifying...';
         showPinError('');
 
         try {
-          let role = null;
-          let permissions = [];
+          const rpcRes = await supaRest('rpc/verify_login_with_2fa', {
+            method: 'POST',
+            body: { p_pin: pin, p_totp: totp || null, p_client_key: 'web-terminal' }
+          });
 
-          // 1. Verify PIN directly via Supabase RPC + fetch app_settings (for totp_secrets)
-          try {
-            const [rpcRes, cfgRows] = await Promise.all([
-              supaRest('rpc/verify_role_pin', { method: 'POST', body: { p_pin: pin } }),
-              supaRest('app_settings?id=eq.1&select=*')
-            ]);
-
-            if (Array.isArray(cfgRows) && cfgRows[0]) {
-              appSettings = { ...appSettings, ...cfgRows[0] };
-            }
-
-            if (rpcRes && rpcRes.valid) {
-              role = rpcRes.role;
-              permissions = Array.isArray(rpcRes.permissions) ? rpcRes.permissions : [];
-            } else if (rpcRes && rpcRes.valid === false) {
-              showPinError('Invalid PIN. Please try again.');
-              return;
-            }
-          } catch (netErr) {
-            // Offline fallback only when Supabase is unreachable
-            const fb = FALLBACK_ROLES[pin];
-            if (!fb) {
-              showPinError('Invalid PIN (Offline check).');
-              return;
-            }
-            role = fb.role;
-            permissions = fb.permissions;
-          }
-
-          if (!role) {
-            showPinError('Invalid PIN.');
+          if (rpcRes && rpcRes.requires2FA) {
+            document.getElementById('totp-box').classList.remove('hidden');
+            document.getElementById('totp-input').focus();
+            showPinError(rpcRes.error || 'Enter your 6-digit Authenticator code.');
             return;
           }
 
-          // 2. Check if 2FA (totp_secrets) is configured for this role
-          const secrets = appSettings.totp_secrets || {};
-          const roleSecret = secrets[role] || secrets[role.toLowerCase()];
-          if (roleSecret) {
-            if (!totp) {
-              document.getElementById('totp-box').classList.remove('hidden');
-              document.getElementById('totp-input').focus();
-              showPinError('Enter your 6-digit Authenticator 2FA code for ' + role + '.');
-              return;
-            }
-            const ok2fa = await verifyTotpCode(roleSecret, totp, 1);
-            if (!ok2fa) {
-              document.getElementById('totp-box').classList.remove('hidden');
-              document.getElementById('totp-input').focus();
-              document.getElementById('totp-input').select();
-              showPinError('Invalid or expired 6-digit 2FA code. Try the latest code from your Authenticator app.');
-              return;
-            }
+          if (!rpcRes || !rpcRes.valid) {
+            showPinError((rpcRes && rpcRes.error) || 'Invalid credentials.');
+            return;
           }
 
-          const sessionObj = { role, permissions, loginAt: Date.now() };
-          saveSession(sessionObj, role === 'COUNTER');
+          const sessionObj = {
+            role: rpcRes.role,
+            permissions: Array.isArray(rpcRes.permissions) ? rpcRes.permissions : [],
+            loginAt: Date.now()
+          };
+          saveSession(sessionObj, rpcRes.role === 'COUNTER');
 
           document.getElementById('pin-input').value = '';
           document.getElementById('totp-input').value = '';
           document.getElementById('totp-box').classList.add('hidden');
           await bootWorkspace(sessionObj);
         } catch (err) {
-          showPinError('Login error: ' + err.message);
+          showPinError('Connection error: ' + err.message);
         } finally {
           btn.disabled = false;
-          btn.textContent = 'Unlock System';
+          btn.textContent = 'Unlock';
         }
       };
 

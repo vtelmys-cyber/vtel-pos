@@ -24,10 +24,9 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
   let upiSplits = [{ account_label: 'Primary UPI QR', amount: 0, utr_ref: '' }];
   let expressCashArmed = false;
 
-  // Load Customers via Zero-Leak View or Table
   if (supabase && isConfigured()) {
     const src = session.role === 'COUNTER' ? 'view_pos_customers' : 'customers';
-    const { data } = await supabase.from(src).select('*').order('shop_name').limit(1500);
+    const { data } = await supabase.from(src).select('*').order('shop_name').limit(2000);
     customers = data || [];
   }
   if (!customers.length) {
@@ -43,27 +42,33 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       <!-- LEFT / MAIN BILLING WORKSPACE (8 COLS) -->
       <div class="lg:col-span-8 space-y-3">
 
-        <!-- TOP BAR: ITEM/BARCODE OMNIBOX (DEFAULT FOCUS) + CUSTOMER SEARCH (TAB TARGET) -->
+        <!-- TOP BAR: ITEM/BARCODE OMNIBOX + SERVICE QUICK-ADD + CUSTOMER SEARCH -->
         <div class="surface-card rounded-xl p-3.5 shadow-2xs space-y-3">
           <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
 
             <!-- 1. PRIMARY ITEM NAME / BARCODE OMNIBOX -->
             <div class="md:col-span-7 relative">
-              <div class="flex items-center justify-between mb-1">
+              <div class="flex items-center justify-between gap-1 mb-1">
                 <label for="pos-omnibox" class="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                  Item Name / Barcode <span class="font-normal text-slate-400">(Tab → Customer)</span>
+                  Item Name / Barcode <span class="font-normal text-slate-500">(Tab → Party)</span>
                 </label>
-                <button id="btn-open-f9" type="button"
-                  class="text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 px-2 py-0.5 rounded surface-muted transition">
-                  Stock & Default Price (F9)
-                </button>
+                <div class="flex items-center gap-1.5">
+                  <button id="btn-open-service" type="button"
+                    class="text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 px-2 py-0.5 rounded transition">
+                    + Service / Labour
+                  </button>
+                  <button id="btn-open-f9" type="button"
+                    class="text-[11px] font-medium text-slate-700 hover:text-indigo-600 px-2 py-0.5 rounded surface-muted transition">
+                    Stock & Rate (F9)
+                  </button>
+                </div>
               </div>
               <div class="relative">
                 <svg class="w-4 h-4 text-slate-400 absolute left-3 top-2.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" />
                 </svg>
                 <input id="pos-omnibox" type="text" autocomplete="off"
-                  placeholder="Scan barcode or type model (e.g., M31, 11R, C/C ST)..."
+                  placeholder="Scan barcode or type model (e.g., M31, 11R, C/C ST, Service)..."
                   class="w-full pl-9 pr-3 py-2 text-sm surface-muted rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium" />
               </div>
               <div id="pos-item-dropdown" class="hidden absolute left-0 right-0 mt-1 surface-card rounded-xl shadow-xl max-h-72 overflow-y-auto z-30 divide-y divide-slate-100 dark:divide-slate-800"></div>
@@ -72,8 +77,8 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
             <!-- 2. CUSTOMER SEARCH & QUICK ADD -->
             <div class="md:col-span-5 relative">
               <div class="flex items-center justify-between mb-1">
-                <label for="pos-customer-search" class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  Customer <span class="font-normal text-slate-400">(Shift+Tab → Item)</span>
+                <label for="pos-customer-search" class="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                  Customer <span class="font-normal text-slate-500">(Shift+Tab → Item)</span>
                 </label>
                 <button id="btn-quick-add-cust" type="button" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
                   + New Party
@@ -87,12 +92,12 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
             </div>
           </div>
 
-          <!-- SELECTED PARTY STRIP (ZERO TAX / TIER CLUTTER ON COUNTER) -->
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+          <!-- SELECTED PARTY STRIP -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
             <div class="flex items-center gap-2">
-              <span class="text-slate-400">Active Party:</span>
+              <span class="text-slate-500">Active Party:</span>
               <span id="active-cust-label" class="font-semibold">${selectedCustomer?.shop_name || 'Walk-in Cash Customer'}</span>
-              <span id="active-cust-phone" class="text-slate-400 tabular-nums">${selectedCustomer?.phone || ''}</span>
+              <span id="active-cust-phone" class="text-slate-500 tabular-nums">${selectedCustomer?.phone || ''}</span>
             </div>
             <div id="prev-bal-pill" class="hidden px-2.5 py-0.5 rounded-md font-semibold tabular-nums"></div>
           </div>
@@ -100,11 +105,13 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
 
         <!-- CART GRID -->
         <div class="surface-card rounded-xl shadow-2xs overflow-hidden">
-          <div class="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="font-bold text-slate-700 dark:text-slate-200">Current Bill Items</span>
-            <div class="flex flex-wrap gap-1.5 text-[11px] text-slate-500">
+          <div class="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-bold">Current Bill Items</span>
+            <div class="flex flex-wrap gap-1.5 text-[11px]">
               <span class="px-2 py-0.5 rounded surface-muted">F2 Qty</span>
               <span class="px-2 py-0.5 rounded surface-muted">F3 Rate</span>
+              <span class="px-2 py-0.5 rounded surface-muted font-semibold text-indigo-700">F8 Disc</span>
+              <span class="px-2 py-0.5 rounded surface-muted">Shift+F8 Bill Disc</span>
               <span class="px-2 py-0.5 rounded surface-muted">F4 Del</span>
               <span class="px-2 py-0.5 rounded surface-muted">F6 Hold</span>
               <span class="px-2 py-0.5 rounded surface-muted">F7 Recall (${heldBills.length})</span>
@@ -114,22 +121,22 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left tabular-nums">
               <thead>
-                <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase text-slate-500 bg-slate-50/70 dark:bg-slate-900/50">
+                <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase text-slate-600 bg-slate-50 dark:bg-slate-900/50">
                   <th class="py-2.5 px-3 w-8">#</th>
-                  <th class="py-2.5 px-3">Item Description & Live Stock</th>
+                  <th class="py-2.5 px-3">Item / Service Description</th>
                   <th class="py-2.5 px-2 w-20 text-center">Qty</th>
                   <th class="py-2.5 px-2 w-24 text-right">Rate (₹)</th>
-                  <th class="py-2.5 px-2 w-28 text-right">Disc</th>
+                  <th class="py-2.5 px-2 w-28 text-right">Disc (F8)</th>
                   <th class="py-2.5 px-3 w-24 text-right">Amount</th>
                   <th class="py-2.5 px-2 w-16 text-center">Act</th>
                 </tr>
               </thead>
-              <tbody id="pos-cart-body" class="divide-y divide-slate-100 dark:divide-slate-800"></tbody>
+              <tbody id="pos-cart-body" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
             </table>
           </div>
 
-          <div id="pos-empty-state" class="py-12 text-center text-xs text-slate-400">
-            Scan a barcode or start typing in <strong>Item Name / Barcode</strong> above to add items.
+          <div id="pos-empty-state" class="py-12 text-center text-xs text-slate-500">
+            Scan a barcode, type a model name, or click <strong>+ Service / Labour</strong> above to add items.
           </div>
         </div>
       </div>
@@ -137,7 +144,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       <!-- RIGHT CHECKOUT & TENDER PANEL (4 COLS) -->
       <div class="lg:col-span-4 space-y-3">
         <div class="surface-card rounded-xl p-4 shadow-2xs space-y-3.5 text-xs">
-          <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+          <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
             <span class="font-bold text-sm">Checkout & Settlement</span>
             <div class="flex gap-1.5">
               <button id="btn-hold-bill" type="button" class="surface-muted hover:bg-amber-50 hover:text-amber-700 px-2.5 py-1 rounded-md font-medium transition">Hold (F6)</button>
@@ -147,15 +154,15 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
 
           <!-- TOTALS BLOCK -->
           <div class="space-y-2 tabular-nums">
-            <div class="flex justify-between text-slate-500">
-              <span>Gross Total</span>
-              <span id="sum-gross" class="font-semibold text-slate-800 dark:text-slate-200">₹0.00</span>
+            <div class="flex justify-between">
+              <span class="text-slate-600">Gross Total</span>
+              <span id="sum-gross" class="font-semibold">₹0.00</span>
             </div>
             <div class="flex items-center justify-between gap-2">
-              <span class="text-slate-500">Bill Discount</span>
+              <label for="inv-disc-val" class="text-slate-600">Bill Discount <span class="text-[10px]">(Shift+F8)</span></label>
               <div class="flex items-center gap-1">
-                <input id="inv-disc-val" type="number" min="0" step="1" value="0"
-                  class="w-20 text-right surface-muted rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <input id="inv-disc-val" type="number" min="0" step="1" placeholder="0" value=""
+                  class="w-20 text-right surface-muted rounded-md px-2 py-1 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 <button id="inv-disc-type" type="button" class="surface-muted px-2 py-1 rounded-md font-bold w-8">₹</button>
               </div>
             </div>
@@ -165,17 +172,17 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
             </div>
           </div>
 
-          <!-- PAYMENT TENDERS (CASH / SPLIT UPI / NEFT) -->
-          <div class="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 tabular-nums">
+          <!-- PAYMENT TENDERS -->
+          <div class="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800 tabular-nums">
             <div class="flex items-center justify-between">
-              <label for="pay-cash" class="font-medium text-slate-600 dark:text-slate-300">Cash Received (₹)</label>
-              <input id="pay-cash" type="number" min="0" step="1" placeholder="0"
+              <label for="pay-cash" class="font-medium">Cash Received (₹)</label>
+              <input id="pay-cash" type="number" min="0" step="1" placeholder="0" value=""
                 class="w-32 text-right surface-muted rounded-lg px-2.5 py-1.5 font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500" />
             </div>
 
             <div class="space-y-1.5">
               <div class="flex items-center justify-between">
-                <span class="font-medium text-slate-600 dark:text-slate-300">UPI / QR Split</span>
+                <span class="font-medium">UPI / QR Split</span>
                 <button id="btn-add-upi" type="button" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">+ Add QR</button>
               </div>
               <div id="upi-splits-list" class="space-y-1.5"></div>
@@ -183,12 +190,12 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
 
             <div class="grid grid-cols-2 gap-2">
               <div>
-                <label class="text-[11px] text-slate-500">NEFT / Bank (₹)</label>
-                <input id="pay-neft" type="number" min="0" step="1" placeholder="0"
+                <label class="text-[11px]">NEFT / Bank (₹)</label>
+                <input id="pay-neft" type="number" min="0" step="1" placeholder="0" value=""
                   class="w-full mt-0.5 text-right surface-muted rounded-lg px-2.5 py-1.5 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
               </div>
               <div>
-                <label class="text-[11px] text-slate-500">UTR Ref (Optional)</label>
+                <label class="text-[11px]">UTR Ref (Optional)</label>
                 <input id="pay-utr" type="text" placeholder="UTR / Ref"
                   class="w-full mt-0.5 surface-muted rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
               </div>
@@ -198,7 +205,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
               Express Cash armed for full amount — press <strong>F5</strong> or <strong>Enter</strong> again to Save & Print immediately.
             </div>
 
-            <label class="flex items-center gap-2 pt-1 text-slate-600 dark:text-slate-300">
+            <label class="flex items-center gap-2 pt-1">
               <input id="chk-whatsapp-bal" type="checkbox" />
               <span>Send Balance Alert on WhatsApp after save</span>
             </label>
@@ -219,51 +226,78 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       </div>
     </div>
 
+    <!-- QUICK SERVICE / LABOUR CHARGE MODAL -->
+    <div id="service-modal" class="hidden fixed inset-0 bg-slate-950/60 flex items-center justify-center z-50 p-4">
+      <div class="surface-card rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-3 text-xs">
+        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
+          <h3 class="font-bold text-sm">Add Service / Repair Labour</h3>
+          <button id="btn-close-srv" type="button" class="surface-muted px-2 py-1 rounded-md">Esc</button>
+        </div>
+        <div>
+          <label class="font-medium">Service Description *</label>
+          <input id="srv-name" type="text" placeholder="e.g., Folder Fitting / Charging Jack Repair"
+            class="w-full mt-1 surface-muted rounded-lg p-2" />
+        </div>
+        <div>
+          <label class="font-medium">Service Charge (₹) *</label>
+          <input id="srv-rate" type="number" min="1" step="1" placeholder="0"
+            class="w-full mt-1 surface-muted rounded-lg p-2 font-bold" />
+        </div>
+        <label class="flex items-center gap-2">
+          <input id="srv-save-catalog" type="checkbox" checked />
+          <span>Save in catalog for future 1-click search</span>
+        </label>
+        <button id="btn-add-srv-cart" type="button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl">
+          Add Service to Bill
+        </button>
+      </div>
+    </div>
+
     <!-- F9 QUICK STOCK & DEFAULT PRICE LOOKUP DRAWER -->
-    <div id="f9-modal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center z-50 p-4">
+    <div id="f9-modal" class="hidden fixed inset-0 bg-slate-950/60 flex items-center justify-center z-50 p-4">
       <div class="surface-card rounded-2xl w-full max-w-xl p-5 shadow-2xl space-y-3">
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
           <div>
             <h3 class="font-bold text-sm">Quick Stock & Default Price Lookup (F9)</h3>
-            <p class="text-[11px] text-slate-400">Read-only inquiry — does not alter current cart</p>
+            <p class="text-[11px] text-slate-500">Read-only inquiry — does not alter current cart</p>
           </div>
           <button id="btn-close-f9" type="button" class="surface-muted px-2.5 py-1 rounded-lg text-xs font-semibold">Esc</button>
         </div>
         <input id="f9-search-input" type="text" autocomplete="off"
           placeholder="Type model name or alias (e.g., M31, Y20, 1+11R)..."
           class="w-full px-3.5 py-2.5 text-sm surface-muted rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        <div id="f9-results" class="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs tabular-nums"></div>
+        <div id="f9-results" class="max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 text-xs tabular-nums"></div>
       </div>
     </div>
 
     <!-- F7 RECALL HELD INVOICES MODAL -->
-    <div id="f7-modal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center z-50 p-4">
+    <div id="f7-modal" class="hidden fixed inset-0 bg-slate-950/60 flex items-center justify-center z-50 p-4">
       <div class="surface-card rounded-2xl w-full max-w-lg p-5 shadow-2xl space-y-3">
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
           <h3 class="font-bold text-sm">Recall Held Invoice (F7)</h3>
           <button id="btn-close-f7" type="button" class="surface-muted px-2.5 py-1 rounded-lg text-xs font-semibold">Esc</button>
         </div>
-        <div id="f7-list" class="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs"></div>
+        <div id="f7-list" class="max-h-72 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 text-xs"></div>
       </div>
     </div>
 
     <!-- QUICK ADD CUSTOMER MODAL -->
-    <div id="quick-cust-modal" class="hidden fixed inset-0 bg-slate-950/60 backdrop-blur-2xs flex items-center justify-center z-50 p-4">
+    <div id="quick-cust-modal" class="hidden fixed inset-0 bg-slate-950/60 flex items-center justify-center z-50 p-4">
       <div class="surface-card rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-3 text-xs">
-        <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
           <h3 class="font-bold text-sm">Quick Add Customer</h3>
           <button id="btn-close-qc" type="button" class="surface-muted px-2 py-1 rounded-md">Esc</button>
         </div>
         <div>
-          <label class="text-slate-500">Shop / Customer Name *</label>
+          <label class="font-medium">Shop / Customer Name *</label>
           <input id="qc-name" type="text" class="w-full mt-1 surface-muted rounded-lg p-2" />
         </div>
         <div>
-          <label class="text-slate-500">Mobile Number (9 or 10 digits) *</label>
+          <label class="font-medium">Mobile Number (9 or 10 digits) *</label>
           <input id="qc-phone" type="text" maxlength="12" class="w-full mt-1 surface-muted rounded-lg p-2" />
         </div>
         <div>
-          <label class="text-slate-500">GSTIN (Optional)</label>
+          <label class="font-medium">GSTIN (Optional)</label>
           <input id="qc-gstin" type="text" maxlength="15" class="w-full mt-1 surface-muted rounded-lg p-2 uppercase" />
         </div>
         <button id="btn-save-qc" type="button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl">
@@ -289,7 +323,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     }, 30);
   };
 
-  // Update Customer Header & Prev Bal Pill
   function renderCustomerHeader() {
     document.getElementById('active-cust-label').textContent = selectedCustomer?.shop_name || 'Walk-in Cash Customer';
     document.getElementById('active-cust-phone').textContent = selectedCustomer?.phone || '';
@@ -299,13 +332,13 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       pill.classList.remove('hidden');
       if (bal > 0) {
         pill.textContent = `Prev Bal: ₹${bal.toFixed(2)} Due`;
-        pill.className = 'px-2.5 py-0.5 rounded-md font-semibold tabular-nums bg-amber-50 text-amber-700 border border-amber-200';
+        pill.className = 'px-2.5 py-0.5 rounded-md font-semibold tabular-nums bg-amber-50 text-amber-800 border border-amber-300';
       } else if (bal < 0) {
         pill.textContent = `Store Credit: ₹${Math.abs(bal).toFixed(2)}`;
-        pill.className = 'px-2.5 py-0.5 rounded-md font-semibold tabular-nums bg-emerald-50 text-emerald-700 border border-emerald-200';
+        pill.className = 'px-2.5 py-0.5 rounded-md font-semibold tabular-nums bg-emerald-50 text-emerald-800 border border-emerald-300';
       } else {
         pill.textContent = 'Prev Bal: ₹0.00';
-        pill.className = 'px-2.5 py-0.5 rounded-md font-medium tabular-nums surface-muted text-slate-500';
+        pill.className = 'px-2.5 py-0.5 rounded-md font-medium tabular-nums surface-muted';
       }
     } else {
       pill.classList.add('hidden');
@@ -313,7 +346,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
   }
   renderCustomerHeader();
 
-  // Render UPI Split Rows
   function renderUpiSplits() {
     const list = document.getElementById('upi-splits-list');
     list.innerHTML = upiSplits.map((u, idx) => `
@@ -322,7 +354,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
           class="flex-1 surface-muted rounded-lg px-2 py-1 text-xs" />
         <input data-u-idx="${idx}" data-u-field="amount" type="number" min="0" value="${u.amount || ''}" placeholder="0"
           class="w-24 text-right surface-muted rounded-lg px-2 py-1 text-xs font-semibold" />
-        ${upiSplits.length > 1 ? `<button data-u-del="${idx}" type="button" class="text-rose-500 px-1 font-bold">✕</button>` : ''}
+        ${upiSplits.length > 1 ? `<button data-u-del="${idx}" type="button" class="text-rose-600 px-1 font-bold">✕</button>` : ''}
       </div>`).join('');
 
     list.querySelectorAll('input').forEach((inp) => {
@@ -346,7 +378,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     renderUpiSplits();
   });
 
-  // Render Cart & Summary
   function renderCart() {
     const summary = cart.getSummary();
     const tbody = document.getElementById('pos-cart-body');
@@ -359,18 +390,21 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       emptyEl.classList.add('hidden');
       tbody.innerHTML = summary.lines.map((line, idx) => {
         const isSelected = idx === cart.selectedIndex;
+        const isService = String(line.category || '').toUpperCase() === 'SERVICE' || line.item_type === 'SERVICE';
         const remaining = line.stock_qty - Math.max(0, line.qty);
-        const stockBadge = line.stock_qty <= 0
-          ? `<button type="button" data-mkt="${idx}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${line.is_market_sourced ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-rose-50 text-rose-700 border border-rose-200'}">Stk: 0 • ${line.is_market_sourced ? 'Market Sourced' : 'Market?'}</button>`
-          : remaining < 0
-            ? `<button type="button" data-mkt="${idx}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">Stk: ${line.stock_qty} (Short ${Math.abs(remaining)}) • ${line.is_market_sourced ? 'Market Sourced' : 'Market?'}</button>`
-            : `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">Stk: ${line.stock_qty}</span>`;
+        const stockBadge = isService
+          ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Service / Labour</span>`
+          : line.stock_qty <= 0
+            ? `<button type="button" data-mkt="${idx}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${line.is_market_sourced ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-rose-50 text-rose-700 border border-rose-200'}">Stk: 0 • ${line.is_market_sourced ? 'Market Sourced' : 'Market?'}</button>`
+            : remaining < 0
+              ? `<button type="button" data-mkt="${idx}" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">Stk: ${line.stock_qty} (Short ${Math.abs(remaining)}) • ${line.is_market_sourced ? 'Market Sourced' : 'Market?'}</button>`
+              : `<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">Stk: ${line.stock_qty}</span>`;
 
         return `
-          <tr data-row-idx="${idx}" class="${isSelected ? 'bg-indigo-50/70 dark:bg-indigo-950/30' : ''} hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
-            <td class="py-2 px-3 text-slate-400 font-medium">${idx + 1}</td>
+          <tr data-row-idx="${idx}" class="${isSelected ? 'bg-indigo-50/70 dark:bg-indigo-950/30' : ''} hover:bg-slate-50 dark:hover:bg-slate-800/40 transition">
+            <td class="py-2 px-3 text-slate-500 font-medium">${idx + 1}</td>
             <td class="py-2 px-3">
-              <div class="font-semibold text-slate-900 dark:text-slate-100 leading-snug">${line.name}</div>
+              <div class="font-semibold leading-snug">${line.name}</div>
               <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
                 ${stockBadge}
                 ${line.qty < 0 ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700">RETURN</span>' : ''}
@@ -386,8 +420,8 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
             </td>
             <td class="py-2 px-2 text-right">
               <div class="inline-flex items-center gap-1">
-                <input data-disc-idx="${idx}" type="number" min="0" step="1" value="${line.line_discount}"
-                  class="w-14 text-right surface-muted rounded-md py-1" />
+                <input data-disc-idx="${idx}" type="number" min="0" step="1" placeholder="0" value="${line.line_discount ? line.line_discount : ''}"
+                  class="w-14 text-right surface-muted rounded-md py-1 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
                 <button data-disctype-idx="${idx}" type="button" class="surface-muted px-1.5 py-1 rounded text-[10px] font-bold">
                   ${line.line_discount_type === 'PERCENT' ? '%' : '₹'}
                 </button>
@@ -417,9 +451,10 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       tbody.querySelectorAll('[data-disc-idx]').forEach((inp) => {
         inp.addEventListener('change', () => {
           const i = Number(inp.dataset.discIdx);
-          cart.updateLineDiscount(i, inp.value, cart.items[i]?.line_discount_type || 'FLAT');
+          cart.updateLineDiscount(i, inp.value || 0, cart.items[i]?.line_discount_type || 'FLAT');
           renderCart();
         });
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); focusOmnibox(); } });
       });
       tbody.querySelectorAll('[data-disctype-idx]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -444,19 +479,20 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     document.getElementById('sum-net').textContent = `₹${summary.netPayable.toFixed(2)}`;
   }
 
-  // Invoice-level discount listeners
   document.getElementById('inv-disc-val').addEventListener('input', (e) => {
-    cart.setInvoiceDiscount(e.target.value, cart.invoiceDiscountType);
+    cart.setInvoiceDiscount(e.target.value || 0, cart.invoiceDiscountType);
     renderCart();
+  });
+  document.getElementById('inv-disc-val').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); focusOmnibox(); }
   });
   document.getElementById('inv-disc-type').addEventListener('click', (e) => {
     const next = cart.invoiceDiscountType === 'PERCENT' ? 'FLAT' : 'PERCENT';
     e.target.textContent = next === 'PERCENT' ? '%' : '₹';
-    cart.setInvoiceDiscount(document.getElementById('inv-disc-val').value, next);
+    cart.setInvoiceDiscount(document.getElementById('inv-disc-val').value || 0, next);
     renderCart();
   });
 
-  // Search Catalog Helper (Matches model_name, model_aliases, and sku_barcode)
   function filterCatalog(query, limit = 25) {
     const q = String(query || '').trim().toLowerCase();
     if (!q) return [];
@@ -479,11 +515,56 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     focusOmnibox();
   }
 
-  // Omnibox Typing, Barcode Burst & Tab-to-Customer Navigation
+  // Service / Labour Modal Handlers
+  const srvModal = document.getElementById('service-modal');
+  document.getElementById('btn-open-service').addEventListener('click', () => {
+    srvModal.classList.remove('hidden');
+    document.getElementById('srv-name').value = '';
+    document.getElementById('srv-rate').value = '';
+    setTimeout(() => document.getElementById('srv-name').focus(), 30);
+  });
+  document.getElementById('btn-close-srv').addEventListener('click', () => {
+    srvModal.classList.add('hidden');
+    focusOmnibox();
+  });
+  document.getElementById('btn-add-srv-cart').addEventListener('click', async () => {
+    const srvName = document.getElementById('srv-name').value.trim();
+    const srvRate = Number(document.getElementById('srv-rate').value || 0);
+    if (!srvName || srvRate <= 0) {
+      alert('Enter both Service Description and Charge amount.');
+      return;
+    }
+    let srvProd = {
+      id: Date.now(),
+      item_type: 'SERVICE',
+      category: 'SERVICE',
+      sku_barcode: 'SRV-ADHOC',
+      model_name: srvName,
+      price_default: srvRate,
+      stock_qty: 0
+    };
+    if (document.getElementById('srv-save-catalog').checked && supabase && isConfigured()) {
+      try {
+        const { data } = await supabase.rpc('quick_add_service_item', {
+          p_service_name: srvName,
+          p_rate: srvRate,
+          p_hsn: '998719'
+        });
+        if (data && data.id) {
+          srvProd = data;
+          if (typeof refreshCatalog === 'function') await refreshCatalog();
+        }
+      } catch (e) {}
+    }
+    cart.addItem(srvProd, 'DEFAULT', 1, srvRate);
+    renderCart();
+    srvModal.classList.add('hidden');
+    focusOmnibox();
+  });
+
+  // Omnibox Typing & Tab-to-Customer
   omniboxEl.addEventListener('keydown', (e) => {
     keystrokeTimes.push(performance.now());
-
-    // TAB moves straight to Customer Search bar
     if (e.key === 'Tab' && !e.shiftKey) {
       e.preventDefault();
       itemDropEl.classList.add('hidden');
@@ -491,7 +572,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       custSearchEl.select();
       return;
     }
-
     if (e.key === 'Enter') {
       e.preventDefault();
       const val = omniboxEl.value.trim();
@@ -521,7 +601,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     }
     const matches = filterCatalog(val, 20);
     if (!matches.length) {
-      itemDropEl.innerHTML = `<div class="p-3 text-xs text-slate-400">No matching item found for "${val}"</div>`;
+      itemDropEl.innerHTML = `<div class="p-3 text-xs text-slate-500">No matching item found for "${val}"</div>`;
       itemDropEl.classList.remove('hidden');
       return;
     }
@@ -529,26 +609,25 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     itemDropEl.innerHTML = matches.map((p, i) => {
       const rate = getTierPrice(p, custTier);
       const stk = Number(p.stock_qty ?? p.actual_stock_qty ?? 0);
+      const isSrv = String(p.category || '').toUpperCase() === 'SERVICE' || p.item_type === 'SERVICE';
       return `
         <button type="button" data-pick-idx="${i}"
           class="w-full text-left px-3.5 py-2.5 hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-xs transition">
           <div>
-            <div class="font-semibold text-slate-900 dark:text-slate-100">${p.model_name}</div>
-            <div class="text-[11px] ${stk > 0 ? 'text-emerald-600' : 'text-amber-600'} font-medium">
-              ${stk > 0 ? `In Stock: ${stk} pcs` : 'Out of Stock (Market Sourcing)'}
+            <div class="font-semibold">${p.model_name}</div>
+            <div class="text-[11px] ${isSrv ? 'text-indigo-600' : stk > 0 ? 'text-emerald-600' : 'text-amber-600'} font-medium">
+              ${isSrv ? 'Service / Labour' : stk > 0 ? `In Stock: ${stk} pcs` : 'Out of Stock (Market Sourcing)'}
             </div>
           </div>
           <div class="font-bold text-sm tabular-nums text-indigo-600 dark:text-indigo-400">₹${rate.toFixed(0)}</div>
         </button>`;
     }).join('');
     itemDropEl.classList.remove('hidden');
-
     itemDropEl.querySelectorAll('[data-pick-idx]').forEach((btn) => {
       btn.addEventListener('click', () => addProductToCart(matches[Number(btn.dataset.pickIdx)]));
     });
   });
 
-  // Customer Search & Shift+Tab back to Omnibox
   custSearchEl.addEventListener('keydown', (e) => {
     if (e.key === 'Tab' && e.shiftKey) {
       e.preventDefault();
@@ -559,7 +638,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       focusOmnibox();
     }
   });
-
   custSearchEl.addEventListener('focus', () => custSearchEl.select());
   custSearchEl.addEventListener('input', () => {
     const matches = searchCustomers(customers, custSearchEl.value, 15);
@@ -567,7 +645,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       <button type="button" data-cust-idx="${i}"
         class="w-full text-left px-3 py-2 hover:bg-indigo-50 dark:hover:bg-slate-800 flex justify-between items-center text-xs">
         <span class="font-semibold">${c.shop_name}</span>
-        <span class="text-slate-400 tabular-nums">${c.phone || ''}</span>
+        <span class="text-slate-500 tabular-nums">${c.phone || ''}</span>
       </button>`).join('');
     custDropEl.classList.remove('hidden');
     custDropEl.querySelectorAll('[data-cust-idx]').forEach((btn) => {
@@ -581,7 +659,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     });
   });
 
-  // F9 Quick Stock & Default-Price Lookup Drawer
+  // F9 Quick Stock & Default-Price Lookup
   const f9Modal = document.getElementById('f9-modal');
   const f9Input = document.getElementById('f9-search-input');
   const f9Results = document.getElementById('f9-results');
@@ -589,7 +667,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
   function renderF9Results(query) {
     const list = query ? filterCatalog(query, 30) : (catalog || []).slice(0, 20);
     if (!list.length) {
-      f9Results.innerHTML = `<div class="py-6 text-center text-slate-400">No items match "${query}"</div>`;
+      f9Results.innerHTML = `<div class="py-6 text-center text-slate-500">No items match "${query}"</div>`;
       return;
     }
     f9Results.innerHTML = list.map((p) => {
@@ -598,13 +676,13 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       return `
         <div class="py-2.5 px-2 flex items-center justify-between gap-2">
           <div>
-            <div class="font-semibold text-slate-900 dark:text-slate-100">${p.model_name}</div>
+            <div class="font-semibold">${p.model_name}</div>
             <div class="text-[11px] ${stk > 0 ? 'text-emerald-600 font-semibold' : 'text-rose-600'}">
               ${stk > 0 ? `Available Stock: ${stk} pcs` : 'Out of Stock'}
             </div>
           </div>
           <div class="text-right">
-            <div class="text-[10px] uppercase text-slate-400">Default Price</div>
+            <div class="text-[10px] uppercase text-slate-500">Default Price</div>
             <div class="font-bold text-sm text-indigo-600 dark:text-indigo-400">₹${defPrice.toFixed(0)}</div>
           </div>
         </div>`;
@@ -621,13 +699,11 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     f9Modal.classList.add('hidden');
     focusOmnibox();
   }
-
   document.getElementById('btn-open-f9').addEventListener('click', openF9Drawer);
   document.getElementById('btn-close-f9').addEventListener('click', closeF9Drawer);
   f9Input.addEventListener('input', () => renderF9Results(f9Input.value));
-  f9Input.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeF9Drawer(); });
 
-  // Hold (F6) & Recall Held Invoices (F7)
+  // Hold (F6) & Recall (F7)
   function holdCurrentBill() {
     const summary = cart.getSummary();
     if (!summary.lines.length) return;
@@ -650,12 +726,12 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     const modal = document.getElementById('f7-modal');
     const list = document.getElementById('f7-list');
     if (!heldBills.length) {
-      list.innerHTML = `<div class="py-6 text-center text-slate-400">No held invoices right now.</div>`;
+      list.innerHTML = `<div class="py-6 text-center text-slate-500">No held invoices right now.</div>`;
     } else {
       list.innerHTML = heldBills.map((b, i) => `
         <div class="py-2.5 flex items-center justify-between gap-2">
           <div>
-            <div class="font-semibold">${b.customer?.shop_name || 'Walk-in'} <span class="text-slate-400 font-normal">(${b.heldAt})</span></div>
+            <div class="font-semibold">${b.customer?.shop_name || 'Walk-in'} <span class="text-slate-500 font-normal">(${b.heldAt})</span></div>
             <div class="text-[11px] text-slate-500">${b.items.length} item(s) • ₹${Number(b.netPayable || 0).toFixed(2)}</div>
           </div>
           <button type="button" data-recall-idx="${i}" class="bg-indigo-600 text-white px-3 py-1 rounded-lg font-semibold">Restore</button>
@@ -678,7 +754,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     }
     modal.classList.remove('hidden');
   }
-
   document.getElementById('btn-hold-bill').addEventListener('click', holdCurrentBill);
   document.getElementById('btn-recall-bill').addEventListener('click', openF7Modal);
   document.getElementById('btn-close-f7').addEventListener('click', () => {
@@ -686,7 +761,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     focusOmnibox();
   });
 
-  // Quick Add Customer Modal
+  // Quick Add Customer
   const qcModal = document.getElementById('quick-cust-modal');
   document.getElementById('btn-quick-add-cust').addEventListener('click', () => {
     qcModal.classList.remove('hidden');
@@ -717,7 +792,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     }
   });
 
-  // Save & Print Memo (with F5 Express Cash Checkout + Offline Outbox)
+  // Save & Print Memo (F5 Express Cash)
   async function handleSaveAndPrint(isHotkeyF5 = false) {
     const summary = cart.getSummary();
     if (!summary.lines.length) {
@@ -725,14 +800,12 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       focusOmnibox();
       return;
     }
-
     const cashEl = document.getElementById('pay-cash');
     const neftEl = document.getElementById('pay-neft');
     const rawCashStr = cashEl.value.trim();
     const neftVal = Number(neftEl.value || 0);
     const upiTotal = upiSplits.reduce((acc, u) => acc + Number(u.amount || 0), 0);
 
-    // Express Cash Checkout: 1st F5 arms full cash; 2nd F5 or Enter commits & prints
     if (isHotkeyF5 && rawCashStr === '' && upiTotal === 0 && neftVal === 0 && summary.netPayable > 0 && !expressCashArmed) {
       cashEl.value = summary.netPayable.toFixed(0);
       expressCashArmed = true;
@@ -817,7 +890,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       cashEl.value = '';
       neftEl.value = '';
       document.getElementById('pay-utr').value = '';
-      document.getElementById('inv-disc-val').value = '0';
+      document.getElementById('inv-disc-val').value = '';
       upiSplits = [{ account_label: 'Primary UPI QR', amount: 0, utr_ref: '' }];
       renderUpiSplits();
       renderCart();
@@ -852,7 +925,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     focusOmnibox();
   });
 
-  // Global Counter Hotkeys (F2, F3, F4, F5, F6, F7, F9, Esc)
+  // Global Counter Hotkeys (F2 Qty, F3 Rate, F4 Del, F5 Save, F6 Hold, F7 Recall, F8 Line Disc, Shift+F8 Bill Disc, F9 Lookup)
   const keyHandler = (e) => {
     if (!document.body.contains(omniboxEl)) {
       window.removeEventListener('keydown', keyHandler);
@@ -882,10 +955,19 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     } else if (e.key === 'F7') {
       e.preventDefault();
       openF7Modal();
+    } else if (e.key === 'F8' && e.shiftKey) {
+      e.preventDefault();
+      const billDisc = document.getElementById('inv-disc-val');
+      if (billDisc) { billDisc.focus(); billDisc.select(); }
+    } else if (e.key === 'F8') {
+      e.preventDefault();
+      const inp = container.querySelector(`[data-disc-idx="${cart.selectedIndex}"]`);
+      if (inp) { inp.focus(); inp.select(); }
     } else if (e.key === 'F9') {
       e.preventDefault();
       openF9Drawer();
     } else if (e.key === 'Escape') {
+      srvModal.classList.add('hidden');
       f9Modal.classList.add('hidden');
       document.getElementById('f7-modal').classList.add('hidden');
       qcModal.classList.add('hidden');
