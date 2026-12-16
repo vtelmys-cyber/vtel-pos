@@ -5,14 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VTEL POS & Accounting PWA</title>
   <meta name="theme-color" content="#0f172a" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <link rel="manifest" href="./manifest.json" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
-    tailwind.config = {
-      darkMode: 'class'
-    };
+    tailwind.config = { darkMode: 'class' };
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -24,8 +19,6 @@
       --border-subtle: #e2e8f0;
       --text-primary: #0f172a;
       --text-secondary: #475569;
-      --accent-primary: #4f46e5;
-      --accent-hover: #4338ca;
     }
     html.dark {
       --bg-canvas: #0b1120;
@@ -34,13 +27,10 @@
       --border-subtle: #334155;
       --text-primary: #f8fafc;
       --text-secondary: #94a3b8;
-      --accent-primary: #6366f1;
-      --accent-hover: #4f46e5;
     }
     body {
       background-color: var(--bg-canvas);
       color: var(--text-primary);
-      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .surface-card {
@@ -53,9 +43,9 @@
     }
   </style>
 </head>
-<body class="min-h-screen font-sans antialiased selection:bg-indigo-100 selection:text-indigo-900">
+<body class="min-h-screen font-sans antialiased">
 
-  <!-- PIN + OPTIONAL 2FA LOGIN OVERLAY -->
+  <!-- PIN + 2FA LOGIN OVERLAY -->
   <div id="pin-screen" class="fixed inset-0 bg-slate-100 dark:bg-slate-950 flex items-center justify-center z-50 p-4">
     <div class="surface-card rounded-2xl p-8 w-full max-w-sm shadow-xl text-center">
       <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 mb-3">
@@ -63,21 +53,24 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
       </div>
-      <div class="text-xl font-bold tracking-tight">VTEL POS</div>
+      <div class="text-xl font-bold tracking-tight">VTEL POS <span class="text-[10px] font-normal text-slate-400">v1.4.2</span></div>
       <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
 
       <input id="pin-input" type="password" maxlength="6" placeholder="••••" autofocus
+        onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
         class="mt-5 w-full text-center text-2xl tracking-[0.5em] surface-muted rounded-xl py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
 
       <div id="totp-box" class="hidden mt-3">
-        <input id="totp-input" type="text" maxlength="6" placeholder="6-Digit Authenticator 2FA Code"
-          class="w-full text-center text-sm tracking-[0.3em] surface-muted rounded-xl py-2.5 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        <input id="totp-input" type="text" maxlength="6" inputmode="numeric" placeholder="6-Digit Authenticator 2FA Code"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
+          class="w-full text-center text-base tracking-[0.35em] surface-muted rounded-xl py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
       </div>
 
-      <button id="pin-submit" class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition">
+      <button id="pin-submit" type="button" onclick="window.__vtelUnlock()"
+        class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition cursor-pointer">
         Unlock System
       </button>
-      <p id="pin-error" class="text-rose-600 text-xs mt-3 hidden"></p>
+      <p id="pin-error" class="text-rose-600 text-xs mt-3 hidden font-medium break-words"></p>
     </div>
   </div>
 
@@ -94,17 +87,12 @@
       <div class="flex items-center gap-2 text-xs">
         <span id="net-status" class="px-2.5 py-1 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-800 font-medium">Online</span>
         <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-md bg-amber-950 text-amber-300 border border-amber-700 font-medium">0 Queued</span>
-        <button id="btn-install-pwa" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg font-medium transition">
-          Install App
-        </button>
-        <button id="btn-theme-toggle" title="Switch Daylight / Midnight Theme"
+        <button id="btn-theme-toggle" type="button" onclick="window.__vtelToggleTheme()"
           class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-700 inline-flex items-center gap-1.5 transition">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-          </svg>
           <span id="theme-label">Midnight</span>
         </button>
-        <button id="btn-logout" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 font-medium transition">
+        <button id="btn-logout" type="button" onclick="window.__vtelLogout()"
+          class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 font-medium transition">
           Switch Role / Lock
         </button>
       </div>
@@ -114,340 +102,474 @@
     <main id="workspace" class="flex-1 p-3 md:p-4 max-w-[1440px] w-full mx-auto"></main>
   </div>
 
-  <script type="module">
-    import { onNetworkChange } from './config/supabase.js';
-    import {
-      loginWithPin,
-      getSession,
-      canAccessModule,
-      logout,
-      initIdleAutoLock,
-      forceLogoutAllDevices,
-      checkSessionVersion
-    } from './core/auth.js';
-    import { getPendingOutbox, flushOutbox } from './core/outbox.js';
-    import { loadCatalog } from './modules/stock.js';
-    import { loadSavedGstInvoices, generateGstr1Csv } from './modules/gst-accounts.js';
-    import { buildGstTaxInvoiceHtml, triggerPrintHtml } from './prints/thermal-80mm.js';
-    import { loadAppSettings, saveAppSettings, executeTrialSandboxReset, DELEGATE_PERMISSION_CATALOG } from './modules/settings.js';
-    import { renderPosWorkspace } from './ui/pos-view.js';
-    import { renderStockPurchaseWorkspace } from './ui/stock-purchase-view.js';
-    import { renderAccountsDayBookWorkspace } from './ui/accounts-daybook-view.js';
-    import { renderTwoFaSetupPanel } from './ui/twofa-setup.js';
-    import {
-      renderGodownReorderWorkspace,
-      renderCorporateReportsWorkspace,
-      renderAdminBatchBSettingsPanel
-    } from './ui/batch-b-workspace.js';
+  <script>
+    (function () {
+      const SUPABASE_URL = 'https://dmmqrwucuqwpejdjvymn.supabase.co';
+      const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRtbXFyd3VjdXF3cGVqZGp2eW1uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyNzc5MjYsImV4cCI6MjExMTg1MzkyNn0.o6dkLp7l6jxQXFoS7mhzvOuMrepyhCA0vHcmbpZGNZk';
+      const SESSION_KEY = 'vtel_active_session';
+      window.__vtelMemSession = null;
 
-    // Theme Initialization (Clean Daylight Pro by default; optional Midnight Counter)
-    const savedTheme = localStorage.getItem('vtel_ui_theme') || 'light';
-    if (savedTheme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-
-    const updateThemeButton = () => {
-      const isDark = document.documentElement.classList.contains('dark');
-      document.getElementById('theme-label').textContent = isDark ? 'Daylight' : 'Midnight';
-    };
-    updateThemeButton();
-
-    document.getElementById('btn-theme-toggle').addEventListener('click', () => {
-      document.documentElement.classList.toggle('dark');
-      const mode = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
-      localStorage.setItem('vtel_ui_theme', mode);
-      updateThemeButton();
-    });
-
-    // Optional PWA Service Worker & Install Prompt
-    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
-    let deferredInstallPrompt = null;
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredInstallPrompt = e;
-      document.getElementById('btn-install-pwa')?.classList.remove('hidden');
-    });
-    document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice;
-      deferredInstallPrompt = null;
-      document.getElementById('btn-install-pwa').classList.add('hidden');
-    });
-
-    const MODULES = [
-      { id: 'pos', label: 'Counter POS' },
-      { id: 'stock', label: 'Items & Stock Audit' },
-      { id: 'godowns', label: 'Godowns & Reorder' },
-      { id: 'purchase', label: 'Purchase & Edits' },
-      { id: 'accounts', label: 'Day Book, Ledger & Excel' },
-      { id: 'reports', label: 'Business Health Reports' },
-      { id: 'gst-register', label: 'Saved GST Invoices' },
-      { id: 'settings', label: 'Admin Settings' }
-    ];
-
-    let appSettings = await loadAppSettings();
-    let catalog = [];
-    let stopAutoLock = null;
-    let currentModule = 'pos';
-
-    onNetworkChange(async (online) => {
-      const el = document.getElementById('net-status');
-      el.textContent = online ? 'Online' : 'Offline Mode';
-      el.className = online
-        ? 'px-2.5 py-1 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-800 font-medium'
-        : 'px-2.5 py-1 rounded-md bg-amber-950 text-amber-300 border border-amber-700 font-medium';
-      if (online) await flushOutbox();
-      refreshOutboxBadge();
-    });
-
-    async function refreshOutboxBadge() {
-      const pending = await getPendingOutbox();
-      const badge = document.getElementById('outbox-badge');
-      if (pending.length > 0) {
-        badge.textContent = `${pending.length} Offline Queued`;
-        badge.classList.remove('hidden');
-      } else {
-        badge.classList.add('hidden');
-      }
-    }
-
-    async function refreshCatalog(role) {
-      const sess = getSession();
-      catalog = await loadCatalog(role || sess?.role || 'COUNTER');
-    }
-
-    const showPinScreen = (msg = '') => {
-      if (stopAutoLock) { stopAutoLock(); stopAutoLock = null; }
-      document.getElementById('app-shell').classList.add('hidden');
-      document.getElementById('pin-screen').classList.remove('hidden');
-      const errEl = document.getElementById('pin-error');
-      if (msg) {
-        errEl.textContent = msg;
-        errEl.classList.remove('hidden');
-      } else {
-        errEl.classList.add('hidden');
-      }
-      setTimeout(() => document.getElementById('pin-input')?.focus(), 50);
-    };
-
-    const handleLogin = async () => {
-      const pin = document.getElementById('pin-input').value;
-      const totp = document.getElementById('totp-input').value;
-      const errEl = document.getElementById('pin-error');
-
-      const res = await loginWithPin(pin, totp);
-      if (res.requires2FA) {
-        document.getElementById('totp-box').classList.remove('hidden');
-        document.getElementById('totp-input').focus();
-        errEl.textContent = res.error || 'Enter 6-digit 2FA code.';
-        errEl.classList.remove('hidden');
-        return;
-      }
-      if (!res.valid) {
-        errEl.textContent = res.error || 'Invalid PIN. Please try again.';
-        errEl.classList.remove('hidden');
-        return;
-      }
-
-      errEl.classList.add('hidden');
-      document.getElementById('pin-input').value = '';
-      document.getElementById('totp-input').value = '';
-      document.getElementById('totp-box').classList.add('hidden');
-      await bootWorkspace(res);
-    };
-
-    document.getElementById('pin-submit').addEventListener('click', handleLogin);
-    document.getElementById('pin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
-    document.getElementById('totp-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
-    document.getElementById('btn-logout').addEventListener('click', () => {
-      logout('MANUAL');
-      showPinScreen();
-    });
-
-    async function bootWorkspace(session) {
-      document.getElementById('pin-screen').classList.add('hidden');
-      document.getElementById('app-shell').classList.remove('hidden');
-      document.getElementById('header-shop-name').textContent = appSettings.shop_name || 'VTEL Spares & Service';
-      document.getElementById('role-badge').textContent = session.role;
-
-      await refreshCatalog(session.role);
-      stopAutoLock = initIdleAutoLock(() => showPinScreen('Session locked due to inactivity or Ctrl+L.'), 15);
-      setInterval(() => { checkSessionVersion().then((ok) => { if (!ok) showPinScreen('Logged out by Admin.'); }); }, 60000);
-
-      const allowed = MODULES.filter(
-        (m) => (m.id === 'godowns' && session.role === 'COUNTER') || canAccessModule(session.role, m.id, session.permissions)
-      );
-      const nav = document.getElementById('module-nav');
-      nav.innerHTML = allowed
-        .map((m) => `<button data-mod="${m.id}" class="nav-btn px-3 py-1.5 rounded-lg font-medium transition">${m.label}</button>`)
-        .join('');
-
-      nav.querySelectorAll('.nav-btn').forEach((btn) => {
-        btn.addEventListener('click', () => renderActiveModule(btn.dataset.mod));
-      });
-
-      if (allowed.length > 0) renderActiveModule(allowed[0].id);
-    }
-
-    function updateActiveNavStyle(modId) {
-      document.querySelectorAll('#module-nav .nav-btn').forEach((btn) => {
-        if (btn.dataset.mod === modId) {
-          btn.className = 'nav-btn px-3 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white shadow-2xs transition';
+      function showPinError(msg) {
+        const el = document.getElementById('pin-error');
+        if (!el) return;
+        if (msg) {
+          el.textContent = msg;
+          el.classList.remove('hidden');
         } else {
-          btn.className = 'nav-btn px-3 py-1.5 rounded-lg font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
+          el.classList.add('hidden');
         }
-      });
-    }
-
-    async function renderActiveModule(modId) {
-      currentModule = modId;
-      updateActiveNavStyle(modId);
-      const ws = document.getElementById('workspace');
-      const session = getSession();
-      if (!session) return showPinScreen();
-
-      if (modId === 'pos') {
-        await renderPosWorkspace(ws, { session, appSettings, catalog, refreshCatalog: () => refreshCatalog(session.role) });
-      } else if (modId === 'stock') {
-        await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => refreshCatalog(session.role), initialTab: 'items' });
-      } else if (modId === 'godowns') {
-        await renderGodownReorderWorkspace(ws, {
-          session,
-          appSettings,
-          catalog,
-          refreshCatalog: () => refreshCatalog(session.role),
-          onSettingsUpdated: (updated) => { appSettings = updated; }
-        });
-      } else if (modId === 'purchase') {
-        await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => refreshCatalog(session.role), initialTab: 'purchase' });
-      } else if (modId === 'accounts') {
-        await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'daybook' });
-      } else if (modId === 'reports') {
-        await renderCorporateReportsWorkspace(ws, { appSettings });
-      } else if (modId === 'gst-register') {
-        const invoices = await loadSavedGstInvoices();
-        ws.innerHTML = `
-          <div class="surface-card rounded-xl p-5 shadow-2xs">
-            <div class="flex justify-between items-center mb-4">
-              <h2 class="font-bold text-base text-indigo-600 dark:text-indigo-400">Saved GST Invoices Register (On-Demand Tax Print)</h2>
-              <button id="btn-export-gstr1" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs">Export GSTR-1 CSV</button>
-            </div>
-            <table class="w-full text-xs text-left tabular-nums">
-              <thead><tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500"><th>GST Invoice No</th><th>Customer</th><th>GSTIN</th><th>Taxable</th><th>Grand Total</th><th>Action</th></tr></thead>
-              <tbody>
-                ${invoices.map((inv, i) => `
-                  <tr class="border-b border-slate-100 dark:border-slate-800/60">
-                    <td class="py-2.5 font-semibold">${inv.gst_invoice_no}</td>
-                    <td class="py-2.5">${inv.customer_name}</td>
-                    <td class="py-2.5">${inv.customer_gstin || 'B2C'}</td>
-                    <td class="py-2.5">₹${Number(inv.taxable_total).toFixed(2)}</td>
-                    <td class="py-2.5 font-bold">₹${Number(inv.gst_grand_total).toFixed(2)}</td>
-                    <td class="py-2.5"><button data-idx="${i}" class="print-gst surface-muted px-2.5 py-1 rounded-md hover:bg-indigo-600 hover:text-white transition">Print Tax Invoice</button></td>
-                  </tr>`).join('')}
-              </tbody>
-            </table>
-          </div>`;
-        ws.querySelectorAll('.print-gst').forEach((btn) =>
-          btn.addEventListener('click', () => {
-            const inv = invoices[Number(btn.dataset.idx)];
-            triggerPrintHtml(buildGstTaxInvoiceHtml(inv, inv.gst_invoice_items || [], appSettings));
-          })
-        );
-        document.getElementById('btn-export-gstr1').addEventListener('click', () => {
-          const csv = generateGstr1Csv(invoices);
-          const blob = new Blob([csv], { type: 'text/csv' });
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = `GSTR1_VTEL_${new Date().toISOString().slice(0, 10)}.csv`;
-          a.click();
-        });
-      } else if (modId === 'settings') {
-        const currentPerms = appSettings.delegate_permissions || [];
-        ws.innerHTML = `
-          <div class="surface-card rounded-xl p-6 max-w-3xl space-y-6 text-xs shadow-2xs">
-            <div class="flex justify-between items-center">
-              <h2 class="font-bold text-lg text-indigo-600 dark:text-indigo-400">Admin Settings, Security & Controls</h2>
-              <button id="btn-force-logout-all" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div><label class="text-slate-500 font-medium">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-              <div><label class="text-slate-500 font-medium">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-              <div><label class="text-slate-500 font-medium">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-              <div><label class="text-slate-500 font-medium">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
-            </div>
-            <label class="flex items-center gap-2 surface-muted p-2.5 rounded-lg">
-              <input id="set-prev-bal-counter" type="checkbox" ${appSettings.show_prev_bal_counter ? 'checked' : ''} />
-              <span>Show "Prev Bal" Khata badge to Counter Staff (1111)</span>
-            </label>
-            <div>
-              <h3 class="font-bold text-slate-600 dark:text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                ${DELEGATE_PERMISSION_CATALOG.map((p) => `
-                  <label class="flex items-center gap-2 surface-muted p-2 rounded-lg">
-                    <input type="checkbox" class="del-perm-chk" value="${p.key}" ${currentPerms.includes(p.key) ? 'checked' : ''} />
-                    <span>${p.label}</span>
-                  </label>`).join('')}
-              </div>
-            </div>
-
-            <div id="twofa-setup-mount"></div>
-            <div id="batch-b-settings-mount"></div>
-
-            <div class="flex justify-between items-center pt-4 border-t border-slate-200 dark:border-slate-800">
-              <button id="btn-save-settings" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Save Core Settings</button>
-              <button id="btn-sandbox-reset" class="bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
-            </div>
-          </div>`;
-
-        renderTwoFaSetupPanel(document.getElementById('twofa-setup-mount'), {
-          appSettings,
-          onSettingsUpdated: (updated) => { appSettings = updated; }
-        });
-
-        await renderAdminBatchBSettingsPanel(document.getElementById('batch-b-settings-mount'), {
-          appSettings,
-          onSettingsUpdated: (updated) => { appSettings = updated; }
-        });
-
-        document.getElementById('btn-force-logout-all').addEventListener('click', async () => {
-          if (confirm('Force logout active sessions on all devices immediately?')) {
-            await forceLogoutAllDevices('ADMIN');
-            alert('Global logout kill switch triggered!');
-          }
-        });
-
-        document.getElementById('btn-save-settings').addEventListener('click', async () => {
-          const checkedPerms = Array.from(ws.querySelectorAll('.del-perm-chk:checked')).map((c) => c.value);
-          const saved = await saveAppSettings({
-            shop_name: document.getElementById('set-shop-name').value,
-            shop_gstin: document.getElementById('set-gstin').value,
-            gst_filing_lock_date: document.getElementById('set-lock-date').value || null,
-            pin_delegate: document.getElementById('set-del-pin').value,
-            show_prev_bal_counter: document.getElementById('set-prev-bal-counter').checked,
-            delegate_permissions: checkedPerms
-          });
-          appSettings = { ...appSettings, ...saved };
-          alert('Settings saved!');
-        });
-
-        document.getElementById('btn-sandbox-reset').addEventListener('click', async () => {
-          if (confirm('Clear all test invoices, ledgers, and pawn tickets while keeping catalog & customers?')) {
-            await executeTrialSandboxReset();
-            alert('Trial Sandbox Reset Complete!');
-          }
-        });
       }
-    }
 
-    const existing = getSession();
-    if (existing && existing.role) {
-      await bootWorkspace(existing);
-    }
+      window.onerror = function (msg, src, line) {
+        showPinError('Script error: ' + msg + ' (line ' + line + ')');
+      };
+
+      // Theme setup
+      try {
+        if (localStorage.getItem('vtel_ui_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+
+      function syncThemeLabel() {
+        const lbl = document.getElementById('theme-label');
+        if (lbl) lbl.textContent = document.documentElement.classList.contains('dark') ? 'Daylight' : 'Midnight';
+      }
+      syncThemeLabel();
+
+      window.__vtelToggleTheme = function () {
+        document.documentElement.classList.toggle('dark');
+        try {
+          localStorage.setItem('vtel_ui_theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+        } catch (e) {}
+        syncThemeLabel();
+      };
+
+      // --- NATIVE WEB CRYPTO RFC-6238 TOTP VERIFIER (Zero CDN dependency) ---
+      function base32ToBytes(b32) {
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        const clean = String(b32 || '').replace(/=+$/, '').replace(/\s+/g, '').toUpperCase();
+        let bits = '';
+        for (let i = 0; i < clean.length; i++) {
+          const val = alphabet.indexOf(clean[i]);
+          if (val >= 0) bits += val.toString(2).padStart(5, '0');
+        }
+        const bytes = new Uint8Array(Math.floor(bits.length / 8));
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+        }
+        return bytes;
+      }
+
+      async function verifyTotpCode(secretBase32, userCode, windowSteps = 1) {
+        const code = String(userCode || '').trim();
+        if (!/^\d{6}$/.test(code)) return false;
+        const keyBytes = base32ToBytes(secretBase32);
+        if (!keyBytes.length) return false;
+
+        const cryptoKey = await crypto.subtle.importKey(
+          'raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']
+        );
+        const nowCounter = Math.floor(Date.now() / 1000 / 30);
+
+        for (let offset = -windowSteps; offset <= windowSteps; offset++) {
+          const counter = nowCounter + offset;
+          const buf = new ArrayBuffer(8);
+          const view = new DataView(buf);
+          view.setUint32(0, Math.floor(counter / 0x100000000));
+          view.setUint32(4, counter >>> 0);
+
+          const sig = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, buf));
+          const pos = sig[sig.length - 1] & 0x0f;
+          const binary =
+            ((sig[pos] & 0x7f) << 24) |
+            ((sig[pos + 1] & 0xff) << 16) |
+            ((sig[pos + 2] & 0xff) << 8) |
+            (sig[pos + 3] & 0xff);
+          const otp = String(binary % 1000000).padStart(6, '0');
+          if (otp === code) return true;
+        }
+        return false;
+      }
+
+      // --- DIRECT SUPABASE REST HELPER ---
+      async function supaRest(path, options = {}) {
+        const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
+          method: options.method || 'GET',
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+            'Content-Type': 'application/json',
+            ...(options.headers || {})
+          },
+          body: options.body ? JSON.stringify(options.body) : undefined
+        });
+        if (!res.ok) {
+          const errTxt = await res.text();
+          throw new Error('HTTP ' + res.status + ': ' + errTxt);
+        }
+        const txt = await res.text();
+        return txt ? JSON.parse(txt) : null;
+      }
+
+      function saveSession(obj, persistent) {
+        window.__vtelMemSession = obj;
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify(obj));
+          if (persistent) {
+            localStorage.setItem(SESSION_KEY, JSON.stringify(obj));
+          } else {
+            localStorage.removeItem(SESSION_KEY);
+          }
+        } catch (e) {}
+      }
+
+      function readSession() {
+        if (window.__vtelMemSession) return window.__vtelMemSession;
+        try {
+          const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      const FALLBACK_ROLES = {
+        '1111': { role: 'COUNTER', permissions: ['pos', 'stock', 'godowns', 'service', 'gst-register'] },
+        '2222': { role: 'ACCOUNTANT', permissions: ['gst-register', 'accounts'] },
+        '3333': { role: 'DELEGATE_ACCOUNTANT', permissions: ['pos', 'stock', 'godowns', 'purchase', 'accounts', 'gst-register', 'reports'] },
+        '1234': { role: 'ADMIN', permissions: ['*'] }
+      };
+
+      const MODULES = [
+        { id: 'pos', label: 'Counter POS' },
+        { id: 'stock', label: 'Items & Stock Audit' },
+        { id: 'godowns', label: 'Godowns & Reorder' },
+        { id: 'purchase', label: 'Purchase & Edits' },
+        { id: 'accounts', label: 'Day Book, Ledger & Excel' },
+        { id: 'reports', label: 'Business Health Reports' },
+        { id: 'gst-register', label: 'Saved GST Invoices' },
+        { id: 'settings', label: 'Admin Settings' }
+      ];
+
+      let appSettings = { shop_name: 'VTEL Spares & Service' };
+      let catalog = [];
+
+      function canAccess(session, modId) {
+        if (!session || !session.role) return false;
+        if (session.role === 'ADMIN') return true;
+        if (modId === 'settings') return false;
+        if (session.role === 'COUNTER') return ['pos', 'stock', 'godowns', 'service', 'gst-register'].includes(modId);
+        if (session.role === 'ACCOUNTANT') return ['gst-register', 'accounts'].includes(modId);
+        if (session.role === 'DELEGATE_ACCOUNTANT') {
+          const perms = Array.isArray(session.permissions) ? session.permissions : FALLBACK_ROLES['3333'].permissions;
+          return perms.includes(modId) || (modId === 'accounts' && (perms.includes('ledger') || perms.includes('gst-accounts')));
+        }
+        return false;
+      }
+
+      window.__vtelLogout = function () {
+        window.__vtelMemSession = null;
+        try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+        try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+        document.getElementById('app-shell').classList.add('hidden');
+        document.getElementById('pin-screen').classList.remove('hidden');
+        document.getElementById('totp-box').classList.add('hidden');
+        showPinError('');
+        setTimeout(() => document.getElementById('pin-input')?.focus(), 50);
+      };
+
+      async function loadCatalogSafe(role) {
+        try {
+          const stockMod = await import('./modules/stock.js');
+          if (typeof stockMod.loadCatalog === 'function') {
+            catalog = await stockMod.loadCatalog(role || 'COUNTER');
+            return;
+          }
+        } catch (err) {}
+
+        // Direct REST fallback if esm.sh is slow
+        try {
+          const src = role === 'COUNTER' ? 'view_pos_catalog' : 'products';
+          const rows = await supaRest(src + '?select=*&limit=2000');
+          catalog = Array.isArray(rows) ? rows : [];
+        } catch (e) {
+          catalog = [];
+        }
+      }
+
+      async function renderModule(modId) {
+        document.querySelectorAll('#module-nav .nav-btn').forEach((btn) => {
+          btn.className = btn.dataset.mod === modId
+            ? 'nav-btn px-3 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white shadow-2xs transition'
+            : 'nav-btn px-3 py-1.5 rounded-lg font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
+        });
+
+        const ws = document.getElementById('workspace');
+        const session = readSession();
+        if (!session) return window.__vtelLogout();
+
+        ws.innerHTML = '<div class="surface-card rounded-xl p-6 text-xs text-slate-500">Loading ' + modId + '...</div>';
+
+        try {
+          if (modId === 'pos') {
+            const { renderPosWorkspace } = await import('./ui/pos-view.js');
+            await renderPosWorkspace(ws, { session, appSettings, catalog, refreshCatalog: () => loadCatalogSafe(session.role) });
+          } else if (modId === 'stock') {
+            const { renderStockPurchaseWorkspace } = await import('./ui/stock-purchase-view.js');
+            await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => loadCatalogSafe(session.role), initialTab: 'items' });
+          } else if (modId === 'godowns') {
+            const { renderGodownReorderWorkspace } = await import('./ui/batch-b-workspace.js');
+            await renderGodownReorderWorkspace(ws, {
+              session, appSettings, catalog,
+              refreshCatalog: () => loadCatalogSafe(session.role),
+              onSettingsUpdated: (u) => { appSettings = u; }
+            });
+          } else if (modId === 'purchase') {
+            const { renderStockPurchaseWorkspace } = await import('./ui/stock-purchase-view.js');
+            await renderStockPurchaseWorkspace(ws, { session, catalog, refreshCatalog: () => loadCatalogSafe(session.role), initialTab: 'purchase' });
+          } else if (modId === 'accounts') {
+            const { renderAccountsDayBookWorkspace } = await import('./ui/accounts-daybook-view.js');
+            await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'daybook' });
+          } else if (modId === 'reports') {
+            const { renderCorporateReportsWorkspace } = await import('./ui/batch-b-workspace.js');
+            await renderCorporateReportsWorkspace(ws, { appSettings });
+          } else if (modId === 'gst-register') {
+            const { loadSavedGstInvoices, generateGstr1Csv } = await import('./modules/gst-accounts.js');
+            const { buildGstTaxInvoiceHtml, triggerPrintHtml } = await import('./prints/thermal-80mm.js');
+            const invoices = await loadSavedGstInvoices();
+            ws.innerHTML = `
+              <div class="surface-card rounded-xl p-5 shadow-2xs">
+                <div class="flex justify-between items-center mb-4">
+                  <h2 class="font-bold text-base text-indigo-600 dark:text-indigo-400">Saved GST Invoices Register</h2>
+                  <button id="btn-export-gstr1" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs">Export GSTR-1 CSV</button>
+                </div>
+                <table class="w-full text-xs text-left tabular-nums">
+                  <thead><tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500"><th>GST Invoice No</th><th>Customer</th><th>GSTIN</th><th>Taxable</th><th>Grand Total</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${invoices.map((inv, i) => `
+                      <tr class="border-b border-slate-100 dark:border-slate-800/60">
+                        <td class="py-2.5 font-semibold">${inv.gst_invoice_no}</td>
+                        <td class="py-2.5">${inv.customer_name}</td>
+                        <td class="py-2.5">${inv.customer_gstin || 'B2C'}</td>
+                        <td class="py-2.5">₹${Number(inv.taxable_total).toFixed(2)}</td>
+                        <td class="py-2.5 font-bold">₹${Number(inv.gst_grand_total).toFixed(2)}</td>
+                        <td class="py-2.5"><button data-idx="${i}" type="button" class="print-gst surface-muted px-2.5 py-1 rounded-md">Print Tax Invoice</button></td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>`;
+            ws.querySelectorAll('.print-gst').forEach((btn) =>
+              btn.addEventListener('click', () => {
+                const inv = invoices[Number(btn.dataset.idx)];
+                triggerPrintHtml(buildGstTaxInvoiceHtml(inv, inv.gst_invoice_items || [], appSettings));
+              })
+            );
+            document.getElementById('btn-export-gstr1')?.addEventListener('click', () => {
+              const csv = generateGstr1Csv(invoices);
+              const blob = new Blob([csv], { type: 'text/csv' });
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = 'GSTR1_VTEL_' + new Date().toISOString().slice(0, 10) + '.csv';
+              a.click();
+            });
+          } else if (modId === 'settings') {
+            const setMod = await import('./modules/settings.js');
+            const currentPerms = appSettings.delegate_permissions || [];
+            const permList = setMod.DELEGATE_PERMISSION_CATALOG || [];
+            ws.innerHTML = `
+              <div class="surface-card rounded-xl p-6 max-w-3xl space-y-6 text-xs shadow-2xs">
+                <div class="flex justify-between items-center">
+                  <h2 class="font-bold text-lg text-indigo-600 dark:text-indigo-400">Admin Settings, Security & Controls</h2>
+                  <button id="btn-force-logout-all" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div><label class="text-slate-500 font-medium">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="text-slate-500 font-medium">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="text-slate-500 font-medium">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                  <div><label class="text-slate-500 font-medium">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+                </div>
+                <label class="flex items-center gap-2 surface-muted p-2.5 rounded-lg">
+                  <input id="set-prev-bal-counter" type="checkbox" ${appSettings.show_prev_bal_counter ? 'checked' : ''} />
+                  <span>Show "Prev Bal" Khata badge to Counter Staff (1111)</span>
+                </label>
+                <div>
+                  <h3 class="font-bold text-slate-600 dark:text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    ${permList.map((p) => `
+                      <label class="flex items-center gap-2 surface-muted p-2 rounded-lg">
+                        <input type="checkbox" class="del-perm-chk" value="${p.key}" ${currentPerms.includes(p.key) ? 'checked' : ''} />
+                        <span>${p.label}</span>
+                      </label>`).join('')}
+                  </div>
+                </div>
+                <div id="twofa-setup-mount"></div>
+                <div id="batch-b-settings-mount"></div>
+                <div class="flex justify-between items-center pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <button id="btn-save-settings" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Save Core Settings</button>
+                  <button id="btn-sandbox-reset" type="button" class="bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
+                </div>
+              </div>`;
+
+            try {
+              const { renderTwoFaSetupPanel } = await import('./ui/twofa-setup.js');
+              renderTwoFaSetupPanel(document.getElementById('twofa-setup-mount'), {
+                appSettings, onSettingsUpdated: (u) => { appSettings = u; }
+              });
+            } catch (e) {}
+
+            try {
+              const { renderAdminBatchBSettingsPanel } = await import('./ui/batch-b-workspace.js');
+              await renderAdminBatchBSettingsPanel(document.getElementById('batch-b-settings-mount'), {
+                appSettings, onSettingsUpdated: (u) => { appSettings = u; }
+              });
+            } catch (e) {}
+
+            document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
+              const checkedPerms = Array.from(ws.querySelectorAll('.del-perm-chk:checked')).map((c) => c.value);
+              const saved = await setMod.saveAppSettings({
+                shop_name: document.getElementById('set-shop-name').value,
+                shop_gstin: document.getElementById('set-gstin').value,
+                gst_filing_lock_date: document.getElementById('set-lock-date').value || null,
+                pin_delegate: document.getElementById('set-del-pin').value,
+                show_prev_bal_counter: document.getElementById('set-prev-bal-counter').checked,
+                delegate_permissions: checkedPerms
+              });
+              appSettings = { ...appSettings, ...saved };
+              alert('Settings saved!');
+            });
+
+            document.getElementById('btn-sandbox-reset')?.addEventListener('click', async () => {
+              if (confirm('Clear all test invoices, ledgers, and pawn tickets while keeping catalog & customers?')) {
+                await setMod.executeTrialSandboxReset();
+                alert('Trial Sandbox Reset Complete!');
+              }
+            });
+          }
+        } catch (modErr) {
+          ws.innerHTML = `
+            <div class="surface-card rounded-xl p-6 text-xs space-y-2 border-rose-300">
+              <div class="font-bold text-rose-600 text-sm">Module Error (${modId})</div>
+              <p class="text-slate-600 dark:text-slate-300">${modErr.message}</p>
+            </div>`;
+        }
+      }
+
+      async function bootWorkspace(session) {
+        document.getElementById('pin-screen').classList.add('hidden');
+        document.getElementById('app-shell').classList.remove('hidden');
+        document.getElementById('role-badge').textContent = session.role;
+        document.getElementById('header-shop-name').textContent = appSettings.shop_name || 'VTEL Spares & Service';
+
+        await loadCatalogSafe(session.role);
+
+        const allowed = MODULES.filter((m) => canAccess(session, m.id));
+        const nav = document.getElementById('module-nav');
+        nav.innerHTML = allowed
+          .map((m) => `<button data-mod="${m.id}" type="button" class="nav-btn px-3 py-1.5 rounded-lg font-medium transition">${m.label}</button>`)
+          .join('');
+
+        nav.querySelectorAll('.nav-btn').forEach((btn) => {
+          btn.addEventListener('click', () => renderModule(btn.dataset.mod));
+        });
+
+        if (allowed.length > 0) {
+          await renderModule(allowed[0].id);
+        }
+      }
+
+      window.__vtelUnlock = async function () {
+        const btn = document.getElementById('pin-submit');
+        const pin = String(document.getElementById('pin-input').value || '').trim();
+        const totp = String(document.getElementById('totp-input').value || '').trim();
+
+        if (!pin) {
+          showPinError('Please enter your PIN.');
+          return;
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'Checking PIN & 2FA...';
+        showPinError('');
+
+        try {
+          let role = null;
+          let permissions = [];
+
+          // 1. Verify PIN directly via Supabase RPC + fetch app_settings (for totp_secrets)
+          try {
+            const [rpcRes, cfgRows] = await Promise.all([
+              supaRest('rpc/verify_role_pin', { method: 'POST', body: { p_pin: pin } }),
+              supaRest('app_settings?id=eq.1&select=*')
+            ]);
+
+            if (Array.isArray(cfgRows) && cfgRows[0]) {
+              appSettings = { ...appSettings, ...cfgRows[0] };
+            }
+
+            if (rpcRes && rpcRes.valid) {
+              role = rpcRes.role;
+              permissions = Array.isArray(rpcRes.permissions) ? rpcRes.permissions : [];
+            } else if (rpcRes && rpcRes.valid === false) {
+              showPinError('Invalid PIN. Please try again.');
+              return;
+            }
+          } catch (netErr) {
+            // Offline fallback only when Supabase is unreachable
+            const fb = FALLBACK_ROLES[pin];
+            if (!fb) {
+              showPinError('Invalid PIN (Offline check).');
+              return;
+            }
+            role = fb.role;
+            permissions = fb.permissions;
+          }
+
+          if (!role) {
+            showPinError('Invalid PIN.');
+            return;
+          }
+
+          // 2. Check if 2FA (totp_secrets) is configured for this role
+          const secrets = appSettings.totp_secrets || {};
+          const roleSecret = secrets[role] || secrets[role.toLowerCase()];
+          if (roleSecret) {
+            if (!totp) {
+              document.getElementById('totp-box').classList.remove('hidden');
+              document.getElementById('totp-input').focus();
+              showPinError('Enter your 6-digit Authenticator 2FA code for ' + role + '.');
+              return;
+            }
+            const ok2fa = await verifyTotpCode(roleSecret, totp, 1);
+            if (!ok2fa) {
+              document.getElementById('totp-box').classList.remove('hidden');
+              document.getElementById('totp-input').focus();
+              document.getElementById('totp-input').select();
+              showPinError('Invalid or expired 6-digit 2FA code. Try the latest code from your Authenticator app.');
+              return;
+            }
+          }
+
+          const sessionObj = { role, permissions, loginAt: Date.now() };
+          saveSession(sessionObj, role === 'COUNTER');
+
+          document.getElementById('pin-input').value = '';
+          document.getElementById('totp-input').value = '';
+          document.getElementById('totp-box').classList.add('hidden');
+          await bootWorkspace(sessionObj);
+        } catch (err) {
+          showPinError('Login error: ' + err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Unlock System';
+        }
+      };
+
+      const existing = readSession();
+      if (existing && existing.role) {
+        bootWorkspace(existing);
+      }
+    })();
   </script>
 </body>
 </html>
