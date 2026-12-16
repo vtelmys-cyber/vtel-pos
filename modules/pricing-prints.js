@@ -1,7 +1,8 @@
 import { supabase, isConfigured } from '../config/supabase.js';
+import { saveAppSettings } from './settings.js';
 
 // ============================================================================
-// 1. DEFAULT CONSTANTS & CONFIGURABLE LABELS (6 TIERS + PRINT TEMPLATES)
+// 1. EDITABLE 6-TIER PRICE LIST NAMES (INCL. DEFAULT PRICE)
 // ============================================================================
 
 export const DEFAULT_PRICE_LIST_NAMES = {
@@ -12,6 +13,26 @@ export const DEFAULT_PRICE_LIST_NAMES = {
   TRADE_D: 'Silver Customers',
   RETAIL: 'Retail Customers'
 };
+
+export function getPriceListNames(appSettings = {}) {
+  return {
+    ...DEFAULT_PRICE_LIST_NAMES,
+    ...(appSettings?.price_list_names || {})
+  };
+}
+
+export async function savePriceListNames(newNames = {}, currentSettings = {}) {
+  const merged = {
+    ...getPriceListNames(currentSettings),
+    ...newNames
+  };
+  const updated = await saveAppSettings({ price_list_names: merged });
+  return updated?.price_list_names || merged;
+}
+
+// ============================================================================
+// 2. EDITABLE MARKUP % & SMART ROUND-OFF ENGINE
+// ============================================================================
 
 export const DEFAULT_TIER_MARKUP_RULES = {
   mode: 'MARKUP_ON_COST',
@@ -26,62 +47,6 @@ export const DEFAULT_TIER_MARKUP_RULES = {
   },
   category_overrides: {}
 };
-
-export const DEFAULT_TAX_CATEGORIES = [
-  { id: 'GST_18', name: 'GST 18% (Default)', rate: 18, is_default: true, active: true },
-  { id: 'GST_5', name: 'GST 5%', rate: 5, is_default: false, active: true },
-  { id: 'GST_12', name: 'GST 12%', rate: 12, is_default: false, active: true },
-  { id: 'GST_28', name: 'GST 28%', rate: 28, is_default: false, active: true },
-  { id: 'EXEMPT', name: 'Exempt / 0%', rate: 0, is_default: false, active: true }
-];
-
-export const DEFAULT_PRINT_TEMPLATES = {
-  COUNTER_MEMO: {
-    paper_width_mm: 80,
-    title: 'ESTIMATE / CASH MEMO',
-    show_phone: true,
-    show_address: true,
-    show_discount_col: true,
-    show_savings_banner: true,
-    footer_note: 'Goods once sold will be exchanged within 7 days only with intact seal.'
-  },
-  ESTIMATE: {
-    paper_width_mm: 80,
-    title: 'QUOTATION / ESTIMATE',
-    show_phone: true,
-    show_address: true,
-    show_discount_col: true,
-    show_savings_banner: true,
-    footer_note: 'Non-posting estimate. Prices valid for 24 hours subject to stock.'
-  },
-  GST_TAX_INVOICE: {
-    paper_width_mm: 210,
-    title: 'TAX INVOICE',
-    show_phone: true,
-    show_address: true,
-    show_discount_col: true,
-    show_hsn_summary: true,
-    footer_note: 'Subject to local jurisdiction. Certified that particulars given above are true and correct.'
-  },
-  PAWN_RECEIPT: {
-    paper_width_mm: 148,
-    title: 'PAWN PLEDGE RECEIPT',
-    show_phone: true,
-    show_address: true,
-    footer_note: 'Original receipt must be surrendered at the time of article redemption.'
-  }
-};
-
-export function getPriceListNames(appSettings = {}) {
-  return {
-    ...DEFAULT_PRICE_LIST_NAMES,
-    ...(appSettings?.price_list_names || {})
-  };
-}
-
-// ============================================================================
-// 2. SMART ROUND-OFF & EDITABLE MARKUP % CALCULATOR
-// ============================================================================
 
 export function roundSellingPrice(rawAmount, rule = 'SMART_50') {
   const v = Number(rawAmount || 0);
@@ -138,6 +103,14 @@ export function calculateTierPricesFromCost({
 // 3. CUSTOM TAX CATEGORY / SLAB HELPERS (18% DEFAULT + ADD/EDIT)
 // ============================================================================
 
+export const DEFAULT_TAX_CATEGORIES = [
+  { id: 'GST_18', name: 'GST 18% (Default)', rate: 18, is_default: true, active: true },
+  { id: 'GST_5', name: 'GST 5%', rate: 5, is_default: false, active: true },
+  { id: 'GST_12', name: 'GST 12%', rate: 12, is_default: false, active: true },
+  { id: 'GST_28', name: 'GST 28%', rate: 28, is_default: false, active: true },
+  { id: 'EXEMPT', name: 'Exempt / 0%', rate: 0, is_default: false, active: true }
+];
+
 export function getActiveTaxCategories(appSettings = {}) {
   const list =
     Array.isArray(appSettings?.tax_categories) && appSettings.tax_categories.length
@@ -152,10 +125,12 @@ export function getDefaultTaxSlab(appSettings = {}) {
 }
 
 // ============================================================================
-// 4. CUSTOMER CATEGORY-SPECIFIC PRICE MATRIX (customer_category_prices)
+// 4. CUSTOMER CATEGORY-SPECIFIC PRICE MATRIX (6 TIERS)
 // ============================================================================
 
-export async function loadCustomerCategoryPrices(customerId) {
+const ALLOWED_TIERS = ['DEFAULT', 'TRADE_A', 'TRADE_B', 'TRADE_C', 'TRADE_D', 'RETAIL'];
+
+export async function loadCustomerCategoryMatrix(customerId) {
   if (!customerId || !supabase || !isConfigured()) return [];
   const { data, error } = await supabase
     .from('customer_category_prices')
@@ -166,73 +141,102 @@ export async function loadCustomerCategoryPrices(customerId) {
   return data || [];
 }
 
-export async function saveCustomerCategoryPrice({ customerId, itemCategory, priceTier }) {
+export const loadCustomerCategoryPrices = loadCustomerCategoryMatrix;
+
+export async function upsertCustomerCategoryPrice({ customerId, itemCategory, priceTier }) {
   const cleanCat = String(itemCategory || '').trim().toUpperCase();
   const cleanTier = String(priceTier || 'DEFAULT').trim().toUpperCase();
   if (!customerId || !cleanCat) {
     throw new Error('Customer and Item Category are required.');
   }
+  if (!ALLOWED_TIERS.includes(cleanTier)) {
+    throw new Error(`Invalid price tier: ${cleanTier}`);
+  }
+
+  const payload = {
+    customer_id: Number(customerId),
+    item_category: cleanCat,
+    price_tier: cleanTier,
+    updated_at: new Date().toISOString()
+  };
+
   if (!supabase || !isConfigured()) {
-    return { customer_id: Number(customerId), item_category: cleanCat, price_tier: cleanTier };
+    return { success: true, offlineMock: true, data: { id: Date.now(), ...payload } };
   }
 
   const { data, error } = await supabase
     .from('customer_category_prices')
-    .upsert(
-      { customer_id: Number(customerId), item_category: cleanCat, price_tier: cleanTier },
-      { onConflict: 'customer_id,item_category' }
-    )
+    .upsert(payload, { onConflict: 'customer_id,item_category' })
     .select()
     .single();
   if (error) throw error;
-  return data;
+  return { success: true, data };
 }
 
-export async function deleteCustomerCategoryPrice(id) {
-  if (!id || !supabase || !isConfigured()) return { success: true };
-  const { error } = await supabase.from('customer_category_prices').delete().eq('id', Number(id));
+export const saveCustomerCategoryPrice = upsertCustomerCategoryPrice;
+
+export async function deleteCustomerCategoryPrice(overrideId) {
+  if (!overrideId) throw new Error('Override ID is required.');
+  if (!supabase || !isConfigured()) return { success: true, offlineMock: true };
+  const { error } = await supabase
+    .from('customer_category_prices')
+    .delete()
+    .eq('id', Number(overrideId));
   if (error) throw error;
   return { success: true };
 }
 
-/**
- * Deterministic Unit Price Resolver:
- * 1. Check customer's category-specific override (e.g. Gold on COMBO, Micro on BATTERY)
- * 2. Fallback to customer's primary customer_type
- * 3. Fallback to DEFAULT price (price_default)
- */
-export function resolveEffectiveUnitPrice({ product, customer = null, categoryOverrides = [] }) {
-  const itemCat = String(product?.category || '').trim().toUpperCase();
-  const override = (categoryOverrides || []).find(
-    (o) =>
-      (!customer?.id || Number(o.customer_id) === Number(customer.id)) &&
-      String(o.item_category || '').trim().toUpperCase() === itemCat
+export function resolveEffectiveUnitPrice({
+  product,
+  customer = {},
+  categoryOverrides = [],
+  priceListNames = DEFAULT_PRICE_LIST_NAMES
+}) {
+  const labels = { ...DEFAULT_PRICE_LIST_NAMES, ...(priceListNames || {}) };
+  if (!product) {
+    return {
+      unitPrice: 0,
+      appliedTier: 'DEFAULT',
+      effectiveTier: 'DEFAULT',
+      tierLabel: labels.DEFAULT,
+      isCategoryOverride: false,
+      benchmarkRegular: 0,
+      groupSavingsPerUnit: 0
+    };
+  }
+
+  const prodCat = String(product.category || 'COMBO').trim().toUpperCase();
+  const match = (categoryOverrides || []).find(
+    (ov) =>
+      (!ov.customer_id || Number(ov.customer_id) === Number(customer?.id)) &&
+      String(ov.item_category || '').trim().toUpperCase() === prodCat
   );
 
-  const effectiveTier = String(
-    override?.price_tier || customer?.customer_type || 'DEFAULT'
-  ).toUpperCase();
+  const fallbackTier = String(customer?.customer_type || 'DEFAULT').toUpperCase();
+  const appliedTier = match ? String(match.price_tier).toUpperCase() : fallbackTier;
+  const defaultRate = Number(product.price_default ?? product.price_trade_b ?? 0);
 
-  const defaultRate = Number(product?.price_default ?? product?.price_trade_b ?? 0);
-  const tierMap = {
+  const rateMap = {
     DEFAULT: defaultRate,
-    TRADE_A: Number(product?.price_trade_a || defaultRate),
-    TRADE_B: Number(product?.price_trade_b || defaultRate),
-    TRADE_C: Number(product?.price_trade_c || defaultRate),
-    TRADE_D: Number(product?.price_trade_d || defaultRate),
-    RETAIL: Number(product?.price_retail || defaultRate)
+    TRADE_A: Number(product.price_trade_a || defaultRate),
+    TRADE_B: Number(product.price_trade_b || defaultRate),
+    TRADE_C: Number(product.price_trade_c || defaultRate),
+    TRADE_D: Number(product.price_trade_d || defaultRate),
+    RETAIL: Number(product.price_retail || defaultRate)
   };
 
-  const unitPrice = tierMap[effectiveTier] ?? defaultRate;
-  const benchmarkRegular = Math.max(defaultRate, Number(product?.price_retail || 0));
+  const unitPrice = rateMap[appliedTier] ?? defaultRate;
+  const benchmarkRegular = Math.max(defaultRate, Number(product.price_retail || 0));
   const groupSavingsPerUnit = Math.max(0, Number((benchmarkRegular - unitPrice).toFixed(2)));
 
   return {
-    effectiveTier,
     unitPrice,
+    appliedTier,
+    effectiveTier: appliedTier,
+    tierLabel: labels[appliedTier] || appliedTier,
+    isCategoryOverride: Boolean(match),
     benchmarkRegular,
-    groupSavingsPerUnit,
-    isCategoryOverride: Boolean(override)
+    groupSavingsPerUnit
   };
 }
 
@@ -256,7 +260,6 @@ export function attachTabGridNavigation(tableEl, { onAddNewRow } = {}) {
     const idx = focusables.indexOf(target);
     if (idx === -1) return;
 
-    // Enter advances horizontally to the next enabled column just like Tab
     if (e.key === 'Enter') {
       e.preventDefault();
       if (idx + 1 < focusables.length) {
@@ -268,7 +271,6 @@ export function attachTabGridNavigation(tableEl, { onAddNewRow } = {}) {
       return;
     }
 
-    // Tab at the last enabled cell of the last row auto-appends a new row
     if (
       e.key === 'Tab' &&
       !e.shiftKey &&
@@ -282,292 +284,190 @@ export function attachTabGridNavigation(tableEl, { onAddNewRow } = {}) {
 }
 
 // ============================================================================
-// 6. CONFIG-DRIVEN ZERO-LEAKAGE PRINT TEMPLATE RENDERER
+// 6. MODIFIABLE & EDITABLE PRINT FORMATS (ZERO-LEAKAGE BOUNDARIES)
 // ============================================================================
 
-function escHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+export const DEFAULT_PRINT_FORMATS = {
+  COUNTER_MEMO: {
+    paperWidthMm: 80,
+    headerTitle: 'ESTIMATE / COUNTER MEMO',
+    showShopPhone: true,
+    showShopAddress: true,
+    showCustomerPhone: true,
+    showBarcode: false,
+    showSavings: true,
+    showBatchStamp: true,
+    footerNote: 'Goods once sold will be exchanged within 7 days only if seal & flex are intact.'
+  },
+  GST_TAX_INVOICE: {
+    paperWidthMm: 210,
+    headerTitle: 'TAX INVOICE',
+    showShopPhone: true,
+    showShopAddress: true,
+    showHsnColumn: true,
+    showUtrRef: true,
+    footerNote: 'Subject to local jurisdiction. Certified that particulars given above are true and correct.'
+  },
+  ESTIMATE: {
+    paperWidthMm: 80,
+    headerTitle: 'QUOTATION / PROFORMA ESTIMATE',
+    showShopPhone: true,
+    showCustomerPhone: true,
+    showValidityDays: 3,
+    footerNote: 'Non-posting quotation. Prices valid subject to stock availability.'
+  },
+  PAWN_PLEDGE: {
+    paperWidthMm: 140,
+    headerTitle: 'PAWN PLEDGE RECEIPT',
+    showShopPhone: true,
+    showShopAddress: true,
+    showLicenseNo: true,
+    showWeight: true,
+    footerNote: 'Article pledged against cash advance. Present original receipt at redemption.'
+  }
+};
 
-function getMergedPrintConfig(docType, appSettings = {}) {
-  const base = DEFAULT_PRINT_TEMPLATES[docType] || DEFAULT_PRINT_TEMPLATES.COUNTER_MEMO;
-  const custom = appSettings?.print_templates?.[docType] || {};
+export const DEFAULT_PRINT_TEMPLATES = DEFAULT_PRINT_FORMATS;
+
+export function getPrintFormatConfig(appSettings = {}, docType = 'COUNTER_MEMO') {
+  const base = DEFAULT_PRINT_FORMATS[docType] || DEFAULT_PRINT_FORMATS.COUNTER_MEMO;
+  const custom = appSettings?.print_formats?.[docType] || {};
   return { ...base, ...custom };
 }
 
-/**
- * Renders configurable print HTML while strictly enforcing Zero-Leakage boundaries:
- * - COUNTER_MEMO: NO GSTIN, NO HSN, NO CGST/SGST/IGST, NO Previous/Closing Khata balance.
- * - ESTIMATE: Non-posting quotation; NO tax columns or Khata balance.
- * - GST_TAX_INVOICE: Statutory tax invoice (Accountant/Admin only) with GSTIN, HSN & tax split.
- * - PAWN_RECEIPT: Non-GST pledge receipt; NO GSTIN or tax slabs.
- */
-export function renderCustomPrintHtml({ docType = 'COUNTER_MEMO', appSettings = {}, data = {} }) {
-  const cfg = getMergedPrintConfig(docType, appSettings);
-  const shopName = escHtml(appSettings?.shop_name || 'VTEL Spares & Service');
-  const shopAddress = escHtml(appSettings?.shop_address || '');
-  const shopPhone = escHtml(appSettings?.shop_phone || '');
-  const widthCss = `${Number(cfg.paper_width_mm || 80)}mm`;
-  const nowStr = escHtml(data.date_str || new Date().toLocaleString('en-IN'));
+export async function savePrintFormatConfig(docType, updates = {}, appSettings = {}) {
+  if (!DEFAULT_PRINT_FORMATS[docType]) {
+    throw new Error(`Unsupported print format type: ${docType}`);
+  }
+  const mergedDoc = {
+    ...getPrintFormatConfig(appSettings, docType),
+    ...updates
+  };
+  const nextFormats = {
+    ...(appSettings?.print_formats || {}),
+    [docType]: mergedDoc
+  };
+  const updated = await saveAppSettings({ print_formats: nextFormats });
+  return updated?.print_formats?.[docType] || mergedDoc;
+}
 
-  // --- A. COUNTER MEMO & ESTIMATE (ZERO TAX / ZERO KHATA BALANCE LEAK) ---
+export function renderCustomPrintHtml({ docType = 'COUNTER_MEMO', data = {}, appSettings = {} }) {
+  const cfg = getPrintFormatConfig(appSettings, docType);
+  const shopName = appSettings.shop_name || 'VTEL Spares & Service';
+  const widthCss = `${Number(cfg.paperWidthMm || 80)}mm`;
+
   if (docType === 'COUNTER_MEMO' || docType === 'ESTIMATE') {
-    const isEstimate = docType === 'ESTIMATE';
-    const refNo = escHtml(isEstimate ? data.estimate_no || 'EST' : data.memo_no || 'MEMO');
-    const items = Array.isArray(data.items) ? data.items : [];
+    const items = data.items || [];
+    const gross = Number(data.gross || 0);
+    const discount = Number(data.discount || 0);
+    const net = Number(data.net_payable ?? data.net_amount ?? gross - discount);
+    const paid = Number(data.paid_amount || 0);
+    const d = new Date();
+    const batchCode = `${String(d.getDate()).padStart(2, '0')}${d.toLocaleString('en-US', { month: 'short' })[0].toUpperCase()}`;
 
-    let groupSavingsTotal = 0;
+    let tierSavings = 0;
     const rowsHtml = items
-      .map((item, idx) => {
-        const qty = Number(item.qty || 0);
-        const rate = Number(item.actual_price ?? item.unit_price ?? 0);
-        const regRate = Number(item.default_price ?? item.benchmark_regular ?? rate);
-        const lineDisc = Number(item.computed_line_discount ?? item.line_discount ?? 0);
-        const sub = Number(item.subtotal ?? qty * rate - lineDisc);
-        const tierSaved = regRate > rate && qty > 0 ? (regRate - rate) * qty : 0;
-        groupSavingsTotal += tierSaved;
-        const combinedLineSaved = tierSaved + Math.max(0, lineDisc);
-
-        return `
-          <tr>
-            <td style="padding:3px 2px;vertical-align:top;">
-              <div style="font-weight:600;">${idx + 1}. ${escHtml(item.name || item.product_name)}</div>
-              ${
-                cfg.show_discount_col && combinedLineSaved > 0
-                  ? `<div style="font-size:10px;color:#333;">Reg: ₹${regRate.toFixed(0)} | Saved: ₹${combinedLineSaved.toFixed(2)}</div>`
-                  : ''
-              }
-            </td>
-            <td style="padding:3px 2px;text-align:center;vertical-align:top;">${qty}</td>
-            <td style="padding:3px 2px;text-align:right;vertical-align:top;">${rate.toFixed(0)}</td>
-            <td style="padding:3px 2px;text-align:right;font-weight:600;vertical-align:top;">${sub.toFixed(2)}</td>
-          </tr>`;
-      })
-      .join('');
-
-    const gross = Number(data.gross ?? data.gross_amount ?? 0);
-    const manualDiscount = Number(data.discount ?? 0);
-    const netPayable = Number(data.net_payable ?? data.net_amount ?? 0);
-    const paidAmount = Number(data.paid_amount ?? 0);
-    const totalCustomerSavings = Number((groupSavingsTotal + manualDiscount).toFixed(2));
-
-    return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8" />
-  <style>
-    @page { size: ${widthCss} auto; margin: 3mm; }
-    body { width: ${widthCss}; margin: 0 auto; font-family: Arial, sans-serif; font-size: 11px; color: #000; }
-    .center { text-align: center; }
-    .bold { font-weight: 700; }
-    .line { border-top: 1px dashed #000; margin: 5px 0; }
-    table { width: 100%; border-collapse: collapse; }
-    th { border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 4px 2px; font-size: 10px; }
-    .savings-box { border: 1.5px solid #000; padding: 5px; text-align: center; font-weight: 700; margin: 6px 0; font-size: 11px; }
-  </style>
-</head>
-<body>
-  <div class="center">
-    <div class="bold" style="font-size:14px;">${shopName}</div>
-    ${cfg.show_address && shopAddress ? `<div style="font-size:10px;">${shopAddress}</div>` : ''}
-    ${cfg.show_phone && shopPhone ? `<div style="font-size:10px;">Ph: ${shopPhone}</div>` : ''}
-    <div class="bold" style="margin-top:4px;font-size:12px;">${escHtml(cfg.title)}</div>
-  </div>
-  <div class="line"></div>
-  <div style="font-size:10px;">
-    <div><strong>No:</strong> ${refNo} &nbsp;|&nbsp; <strong>Date:</strong> ${nowStr}</div>
-    <div><strong>Party:</strong> ${escHtml(data.customer_name || 'Walk-in')}</div>
-  </div>
-  <div class="line"></div>
-  <table>
-    <thead>
-      <tr>
-        <th style="text-align:left;">Item</th>
-        <th style="text-align:center;">Qty</th>
-        <th style="text-align:right;">Rate</th>
-        <th style="text-align:right;">Amt</th>
-      </tr>
-    </thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-  <div class="line"></div>
-  <table style="font-size:11px;">
-    <tr><td>Gross Total:</td><td style="text-align:right;">₹${gross.toFixed(2)}</td></tr>
-    ${
-      manualDiscount > 0
-        ? `<tr><td>Bill Discount:</td><td style="text-align:right;">-₹${manualDiscount.toFixed(2)}</td></tr>`
-        : ''
-    }
-    <tr class="bold" style="font-size:13px;">
-      <td style="padding-top:3px;">NET PAYABLE:</td>
-      <td style="text-align:right;padding-top:3px;">₹${netPayable.toFixed(2)}</td>
-    </tr>
-    ${
-      !isEstimate
-        ? `<tr><td>Paid Now:</td><td style="text-align:right;">₹${paidAmount.toFixed(2)}</td></tr>`
-        : ''
-    }
-  </table>
-  ${
-    cfg.show_savings_banner && totalCustomerSavings > 0
-      ? `<div class="savings-box">★ YOU SAVED ₹${totalCustomerSavings.toFixed(2)} ON THIS BILL! ★</div>`
-      : ''
-  }
-  <div class="line"></div>
-  <div class="center" style="font-size:9.5px;">${escHtml(cfg.footer_note || '')}</div>
-</body>
-</html>`;
-  }
-
-  // --- B. STATUTORY GST TAX INVOICE (ACCOUNTANT / ADMIN ON-DEMAND) ---
-  if (docType === 'GST_TAX_INVOICE') {
-    const shopGstin = escHtml(appSettings?.shop_gstin || '');
-    const custGstin = escHtml(data.customer_gstin || 'Unregistered / B2C');
-    const items = Array.isArray(data.items) ? data.items : [];
-    const isInterstate = Boolean(data.is_interstate);
-    const hsnMap = new Map();
-
-    const rowsHtml = items
-      .map((it, idx) => {
+      .map((it) => {
         const qty = Number(it.qty || 0);
-        const taxable = Number(it.taxable_value || 0);
-        const rate = qty ? taxable / qty : Number(it.taxable_rate || 0);
-        const cgst = Number(it.cgst_amount || 0);
-        const sgst = Number(it.sgst_amount || 0);
-        const igst = Number(it.igst_amount || 0);
-        const lineTotal = Number(it.line_total ?? taxable + cgst + sgst + igst);
-        const hsn = String(it.hsn_code || '8517');
-        const gstPct = Number(it.gst_rate || 18);
-
-        const hKey = `${hsn}_${gstPct}`;
-        const prev = hsnMap.get(hKey) || { hsn, gstPct, taxable: 0, cgst: 0, sgst: 0, igst: 0 };
-        prev.taxable += taxable;
-        prev.cgst += cgst;
-        prev.sgst += sgst;
-        prev.igst += igst;
-        hsnMap.set(hKey, prev);
-
+        const rate = Number(it.actual_price ?? it.unit_price ?? 0);
+        const reg = Number(it.default_price ?? rate);
+        if (reg > rate && qty > 0) tierSavings += (reg - rate) * qty;
         return `
           <tr>
-            <td>${idx + 1}</td>
-            <td>${escHtml(it.product_name || it.name)}</td>
-            <td>${escHtml(hsn)}</td>
+            <td style="padding:2px 0;">${it.name}${cfg.showBarcode && it.sku_barcode ? ` [${it.sku_barcode}]` : ''}</td>
             <td style="text-align:center;">${qty}</td>
-            <td style="text-align:right;">${rate.toFixed(2)}</td>
-            <td style="text-align:right;">${taxable.toFixed(2)}</td>
-            ${
-              isInterstate
-                ? `<td style="text-align:right;">${igst.toFixed(2)} (${gstPct}%)</td>`
-                : `<td style="text-align:right;">${cgst.toFixed(2)}</td><td style="text-align:right;">${sgst.toFixed(2)}</td>`
-            }
-            <td style="text-align:right;font-weight:600;">${lineTotal.toFixed(2)}</td>
+            <td style="text-align:right;">${rate.toFixed(0)}</td>
+            <td style="text-align:right;">${Number(it.subtotal || 0).toFixed(0)}</td>
           </tr>`;
       })
       .join('');
 
-    const hsnRowsHtml = Array.from(hsnMap.values())
-      .map(
-        (h) => `
-        <tr>
-          <td>${escHtml(h.hsn)}</td>
-          <td style="text-align:right;">₹${h.taxable.toFixed(2)}</td>
-          <td style="text-align:center;">${h.gstPct}%</td>
-          ${
-            isInterstate
-              ? `<td style="text-align:right;">₹${h.igst.toFixed(2)}</td>`
-              : `<td style="text-align:right;">₹${h.cgst.toFixed(2)}</td><td style="text-align:right;">₹${h.sgst.toFixed(2)}</td>`
-          }
-          <td style="text-align:right;">₹${(h.cgst + h.sgst + h.igst).toFixed(2)}</td>
-        </tr>`
-      )
-      .join('');
+    const totalSaved = Number((tierSavings + discount).toFixed(2));
 
-    return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8" />
-  <style>
-    @page { size: A4; margin: 10mm; }
-    body { font-family: Arial, sans-serif; font-size: 11px; color: #111; }
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-    th, td { border: 1px solid #333; padding: 5px 6px; }
-    th { background: #f1f5f9; font-size: 10px; }
-    .hdr { display: flex; justify-content: space-between; border: 1px solid #333; padding: 10px; }
-  </style>
-</head>
-<body>
-  <div style="text-align:center;font-weight:700;font-size:15px;margin-bottom:6px;">${escHtml(cfg.title)}</div>
-  <div class="hdr">
-    <div>
-      <div style="font-weight:700;font-size:13px;">${shopName}</div>
-      <div>${shopAddress}</div>
-      <div>Phone: ${shopPhone}</div>
-      <div><strong>GSTIN:</strong> ${shopGstin}</div>
-    </div>
-    <div style="text-align:right;">
-      <div><strong>Invoice No:</strong> ${escHtml(data.gst_invoice_no || '')}</div>
-      <div><strong>Date:</strong> ${escHtml(data.invoice_date || nowStr.slice(0, 10))}</div>
-      <div><strong>Billed To:</strong> ${escHtml(data.customer_name || '')}</div>
-      <div><strong>Customer GSTIN:</strong> ${custGstin}</div>
-    </div>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th>#</th><th>Description</th><th>HSN</th><th>Qty</th><th>Rate</th><th>Taxable</th>
-        ${isInterstate ? '<th>IGST</th>' : '<th>CGST</th><th>SGST</th>'}
-        <th>Total</th>
-      </tr>
-    </thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-  <div style="margin-top:10px;text-align:right;font-size:12px;">
-    <div>Taxable Value: <strong>₹${Number(data.taxable_total || 0).toFixed(2)}</strong></div>
-    <div>Total GST: <strong>₹${Number((data.cgst_total || 0) + (data.sgst_total || 0) + (data.igst_total || 0)).toFixed(2)}</strong></div>
-    <div style="font-size:14px;margin-top:4px;">Grand Total: <strong>₹${Number(data.gst_grand_total || 0).toFixed(2)}</strong></div>
-  </div>
-  ${
-    cfg.show_hsn_summary
-      ? `<table>
+    // Strict Zero-Leakage: Never prints old/closing Khata balance, GSTIN, or tax slabs
+    return `
+      <div style="width:${widthCss};font-family:'Courier New',monospace;font-size:12px;color:#000;padding:6px;">
+        <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:4px;">
+          <strong style="font-size:14px;">${shopName}</strong><br/>
+          ${cfg.showShopAddress && appSettings.shop_address ? `<span>${appSettings.shop_address}</span><br/>` : ''}
+          ${cfg.showShopPhone && appSettings.shop_phone ? `<span>Ph: ${appSettings.shop_phone}</span><br/>` : ''}
+          <strong>${cfg.headerTitle}</strong>
+        </div>
+        <div style="margin:4px 0;font-size:11px;">
+          <div>Ref: <strong>${data.memo_no || data.estimate_no || 'DOC'}</strong> ${cfg.showBatchStamp ? `| Stamp: <strong>${batchCode}</strong>` : ''}</div>
+          <div>Party: ${data.customer_name || 'Walk-in'} ${cfg.showCustomerPhone && data.customer_phone ? `(${data.customer_phone})` : ''}</div>
+          <div>Date: ${d.toLocaleString()}</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;border-top:1px dashed #000;border-bottom:1px dashed #000;font-size:11px;">
           <thead>
-            <tr><th>HSN/SAC</th><th>Taxable Value</th><th>GST %</th>${isInterstate ? '<th>IGST</th>' : '<th>CGST</th><th>SGST</th>'}<th>Total Tax</th></tr>
+            <tr style="border-bottom:1px dashed #000;">
+              <th style="text-align:left;padding:3px 0;">Item</th>
+              <th style="text-align:center;">Qty</th>
+              <th style="text-align:right;">Rate</th>
+              <th style="text-align:right;">Amt</th>
+            </tr>
           </thead>
-          <tbody>${hsnRowsHtml}</tbody>
-        </table>`
-      : ''
-  }
-  <div style="margin-top:14px;font-size:10px;color:#444;">${escHtml(cfg.footer_note || '')}</div>
-</body>
-</html>`;
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <div style="margin-top:4px;font-size:12px;">
+          <div style="display:flex;justify-content:space-between;"><span>Gross:</span><span>₹${gross.toFixed(2)}</span></div>
+          ${discount > 0 ? `<div style="display:flex;justify-content:space-between;"><span>Discount:</span><span>-₹${discount.toFixed(2)}</span></div>` : ''}
+          <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:13px;border-top:1px dashed #000;padding-top:2px;">
+            <span>Net Total:</span><span>₹${net.toFixed(2)}</span>
+          </div>
+          ${docType === 'COUNTER_MEMO' ? `<div style="display:flex;justify-content:space-between;"><span>Paid Now:</span><span>₹${paid.toFixed(2)}</span></div>` : ''}
+          ${cfg.showSavings && totalSaved > 0 ? `<div style="text-align:center;font-weight:bold;margin-top:4px;border:1px solid #000;padding:2px;">YOU SAVED ₹${totalSaved.toFixed(2)}</div>` : ''}
+        </div>
+        <div style="margin-top:6px;font-size:10px;text-align:center;border-top:1px dashed #000;padding-top:4px;">
+          ${cfg.footerNote || appSettings.memo_footer_text || ''}
+        </div>
+      </div>`;
   }
 
-  // --- C. NON-GST PAWN PLEDGE RECEIPT (ZERO GSTIN / TAX FIELDS) ---
-  return `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8" />
-  <style>
-    @page { size: A5; margin: 8mm; }
-    body { font-family: Arial, sans-serif; font-size: 11px; color: #111; }
-    .box { border: 1.5px solid #000; padding: 10px; }
-  </style>
-</head>
-<body>
-  <div class="box">
-    <div style="text-align:center;font-weight:700;font-size:14px;">${shopName} — ${escHtml(cfg.title)}</div>
-    <div style="text-align:center;font-size:10px;">${shopAddress} ${shopPhone ? '| Ph: ' + shopPhone : ''}</div>
-    <hr />
-    <p><strong>Ticket No:</strong> ${escHtml(data.ticket_no || '')} &nbsp;|&nbsp; <strong>Date:</strong> ${escHtml(data.pledge_date || nowStr.slice(0, 10))}</p>
-    <p><strong>Pledger:</strong> ${escHtml(data.pledger_name || '')} (${escHtml(data.pledger_phone || '')})</p>
-    <p><strong>Article Description:</strong> ${escHtml(data.item_description || '')} (${Number(data.gross_weight_grams || 0).toFixed(2)} g)</p>
-    <p><strong>Principal Advanced:</strong> ₹${Number(data.principal_amount || 0).toFixed(2)} @ ${Number(data.monthly_interest_rate || 0)}% / month</p>
-    <hr />
-    <div style="font-size:10px;">${escHtml(cfg.footer_note || '')}</div>
-  </div>
-</body>
-</html>`;
+  if (docType === 'PAWN_PLEDGE') {
+    return `
+      <div style="width:${widthCss};font-family:Arial,sans-serif;font-size:12px;color:#000;padding:12px;border:2px solid #000;">
+        <div style="text-align:center;border-bottom:1px solid #000;padding-bottom:6px;">
+          <strong style="font-size:16px;">${shopName}</strong><br/>
+          ${cfg.showShopAddress && appSettings.shop_address ? `<span>${appSettings.shop_address}</span><br/>` : ''}
+          ${cfg.showShopPhone && appSettings.shop_phone ? `<span>Ph: ${appSettings.shop_phone}</span><br/>` : ''}
+          ${cfg.showLicenseNo && appSettings.pawn_license_no ? `<span>License No: ${appSettings.pawn_license_no}</span><br/>` : ''}
+          <strong style="display:inline-block;margin-top:4px;padding:2px 8px;border:1px solid #000;">${cfg.headerTitle}</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin:8px 0;font-weight:bold;">
+          <span>Ticket No: ${data.ticket_no || ''}</span>
+          <span>Date: ${data.pledge_date || ''}</span>
+        </div>
+        <div style="border:1px solid #000;padding:8px;margin-bottom:8px;">
+          <div><strong>Pledger:</strong> ${data.pledger_name || ''} (${data.pledger_phone || ''})</div>
+          <div><strong>Article:</strong> ${data.item_description || ''} ${cfg.showWeight ? `| Weight: ${Number(data.gross_weight_grams || 0).toFixed(3)} g` : ''}</div>
+          <div style="margin-top:4px;"><strong>Principal Advanced:</strong> ₹${Number(data.principal_amount || 0).toFixed(2)} @ ${Number(data.monthly_interest_rate || 0).toFixed(2)}%/mo</div>
+        </div>
+        <div style="font-size:10px;text-align:center;">${cfg.footerNote || ''}</div>
+      </div>`;
+  }
+
+  // GST_TAX_INVOICE
+  const gstItems = data.items || [];
+  return `
+    <div style="width:${widthCss};font-family:Arial,sans-serif;font-size:12px;color:#000;padding:10px;border:1px solid #000;">
+      <div style="text-align:center;border-bottom:1px solid #000;padding-bottom:6px;">
+        <strong style="font-size:16px;">${shopName}</strong><br/>
+        <span>GSTIN: ${appSettings.shop_gstin || ''}</span><br/>
+        <strong>${cfg.headerTitle}</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin:6px 0;">
+        <span>Invoice No: <strong>${data.gst_invoice_no || ''}</strong></span>
+        <span>Customer: <strong>${data.customer_name || ''}</strong> (${data.customer_gstin || 'B2C'})</span>
+      </div>
+      ${cfg.showUtrRef && data.neft_utr_ref ? `<div>Bank / UTR Ref: ${data.neft_utr_ref}</div>` : ''}
+      <table style="width:100%;border-collapse:collapse;margin-top:6px;" border="1" cellpadding="4">
+        <thead><tr><th>Description</th>${cfg.showHsnColumn ? '<th>HSN</th>' : ''}<th>Qty</th><th>Taxable</th><th>Total</th></tr></thead>
+        <tbody>
+          ${gstItems.map((it) => `<tr><td>${it.item_description}</td>${cfg.showHsnColumn ? `<td>${it.hsn_code}</td>` : ''}<td>${it.qty}</td><td>₹${Number(it.taxable_value || 0).toFixed(2)}</td><td>₹${Number(it.line_total || 0).toFixed(2)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+      <div style="text-align:right;font-weight:bold;margin-top:6px;">Grand Total: ₹${Number(data.gst_grand_total || 0).toFixed(2)}</div>
+      <div style="margin-top:8px;font-size:10px;">${cfg.footerNote || ''}</div>
+    </div>`;
 }

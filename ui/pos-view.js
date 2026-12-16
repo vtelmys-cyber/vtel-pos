@@ -8,11 +8,10 @@ import {
   quickAddCustomer,
   submitPosCheckout,
   createEstimate,
-  listOpenEstimates,
   buildBalanceAlertMessage,
   buildWhatsAppDispatchUrl
 } from '../modules/pos.js';
-import { enqueueOfflineBill } from '../core/outbox.js';
+import { queueOfflineSale } from '../core/outbox.js';
 import { renderCustomPrintHtml } from '../modules/pricing-prints.js';
 import { triggerPrintHtml } from '../prints/thermal-80mm.js';
 
@@ -527,7 +526,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       return;
     }
     const custTier = selectedCustomer?.customer_type || 'DEFAULT';
-    // Zero-Leak Dropdown: shows ONLY model name, live stock, and customer's applicable selling rate
     itemDropEl.innerHTML = matches.map((p, i) => {
       const rate = getTierPrice(p, custTier);
       const stk = Number(p.stock_qty ?? p.actual_stock_qty ?? 0);
@@ -583,7 +581,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     });
   });
 
-  // F9 Quick Stock & Default-Price Lookup Drawer (Customers see ONLY Default Price)
+  // F9 Quick Stock & Default-Price Lookup Drawer
   const f9Modal = document.getElementById('f9-modal');
   const f9Input = document.getElementById('f9-search-input');
   const f9Results = document.getElementById('f9-results');
@@ -719,7 +717,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     }
   });
 
-  // Save & Print Memo (with F5 Express Cash Checkout)
+  // Save & Print Memo (with F5 Express Cash Checkout + Offline Outbox)
   async function handleSaveAndPrint(isHotkeyF5 = false) {
     const summary = cart.getSummary();
     if (!summary.lines.length) {
@@ -731,11 +729,10 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
     const cashEl = document.getElementById('pay-cash');
     const neftEl = document.getElementById('pay-neft');
     const rawCashStr = cashEl.value.trim();
-    const cashVal = Number(rawCashStr || 0);
     const neftVal = Number(neftEl.value || 0);
     const upiTotal = upiSplits.reduce((acc, u) => acc + Number(u.amount || 0), 0);
 
-    // Express Cash Checkout: If F5 pressed with all payment fields untouched/empty, arm Full Cash on 1st F5, commit on 2nd F5/Enter
+    // Express Cash Checkout: 1st F5 arms full cash; 2nd F5 or Enter commits & prints
     if (isHotkeyF5 && rawCashStr === '' && upiTotal === 0 && neftVal === 0 && summary.netPayable > 0 && !expressCashArmed) {
       cashEl.value = summary.netPayable.toFixed(0);
       expressCashArmed = true;
@@ -747,6 +744,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
 
     const finalCash = Number(cashEl.value || 0);
     const totalPaid = finalCash + upiTotal + neftVal;
+    const txnUuid = crypto.randomUUID ? crypto.randomUUID() : `txn-${Date.now()}`;
     const payload = {
       customerId: selectedCustomer.id,
       cartSummary: summary,
@@ -755,7 +753,7 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       neftPaid: neftVal,
       neftUtr: document.getElementById('pay-utr').value,
       commissionRules: appSettings.upi_commission_rules || [],
-      clientTxnUuid: crypto.randomUUID ? crypto.randomUUID() : `txn-${Date.now()}`
+      clientTxnUuid: txnUuid
     };
 
     try {
@@ -763,8 +761,29 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
       if (navigator.onLine && supabase && isConfigured()) {
         res = await submitPosCheckout(payload);
       } else {
-        await enqueueOfflineBill(payload);
-        res = { memo_no: `MEMO-OFFLINE-${Date.now().toString().slice(-4)}`, new_khata_balance: Number(selectedCustomer.current_balance || 0) + (summary.netPayable - totalPaid) };
+        await queueOfflineSale({
+          p_customer_id: Number(selectedCustomer.id),
+          p_cash_paid: finalCash,
+          p_upi_paid: upiTotal,
+          p_neft_paid: neftVal,
+          p_neft_utr: String(document.getElementById('pay-utr').value || '').trim() || null,
+          p_points_redeemed: Number(summary.pointsRedeemed || 0),
+          p_invoice_discount: Number(summary.invoiceDiscountAmount || 0),
+          p_bill_type: 'SALE',
+          p_items: summary.lines.map((l) => ({
+            product_id: l.product_id,
+            name: l.name,
+            qty: l.qty,
+            actual_price: l.actual_price,
+            line_discount: l.computed_line_discount || 0
+          })),
+          p_client_txn_uuid: txnUuid,
+          client_txn_uuid: txnUuid
+        });
+        res = {
+          memo_no: `MEMO-OFFLINE-${Date.now().toString().slice(-4)}`,
+          new_khata_balance: Number(selectedCustomer.current_balance || 0) + (summary.netPayable - totalPaid)
+        };
       }
 
       const memoHtml = renderCustomPrintHtml({
@@ -794,7 +813,6 @@ export async function renderPosWorkspace(container, { session, appSettings = {},
         window.open(buildWhatsAppDispatchUrl(selectedCustomer.phone, msg), '_blank');
       }
 
-      // Reset cart & tender inputs, return cursor straight to Item Name / Barcode bar
       cart.clear();
       cashEl.value = '';
       neftEl.value = '';
