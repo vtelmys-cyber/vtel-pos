@@ -1,18 +1,56 @@
-import { supabase, isConfigured } from '../config/supabase.js';
+import { supabase, isConfigured, SUPABASE_URL, SUPABASE_ANON_KEY } from '../config/supabase.js';
 
 // Normalize text for '/' compatible model alias matching
 export function normalizeAliasToken(text) {
   return String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-// --- 1. DIRECT 1:1 BARCODE & SKU CATALOG (WATERFALL SCRAPPED) ---
+// --- 1. PAGINATED FULL CATALOG LOADER (BYPASSES SUPABASE 1,000-ROW CAP) ---
 export async function loadCatalog(role = 'COUNTER') {
-  if (!supabase || !isConfigured()) return [];
   const isStaff = role === 'COUNTER';
   const tableOrView = isStaff ? 'view_pos_catalog' : 'products';
-  const { data, error } = await supabase.from(tableOrView).select('*').order('model_name');
-  if (error) throw error;
-  return data || [];
+  const PAGE_SIZE = 1000;
+  let allRows = [];
+  let from = 0;
+
+  if (supabase && isConfigured()) {
+    while (true) {
+      const { data, error } = await supabase
+        .from(tableOrView)
+        .select('*')
+        .order('model_name', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (error) throw error;
+      const batch = data || [];
+      allRows = allRows.concat(batch);
+      if (batch.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+    return allRows;
+  }
+
+  // Direct REST fallback if SDK client is unavailable
+  while (true) {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/${tableOrView}?select=*&order=model_name.asc`,
+      {
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          Range: `${from}-${from + PAGE_SIZE - 1}`
+        }
+      }
+    );
+    if (!res.ok) throw new Error(`Catalog fetch failed: HTTP ${res.status}`);
+    const batch = await res.json();
+    if (!Array.isArray(batch)) break;
+    allRows = allRows.concat(batch);
+    if (batch.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
 }
 
 // 1:1 Exact Barcode Resolution (used by Unified Omnibox <45ms USB burst)
@@ -24,24 +62,24 @@ export function findProductByBarcode(catalog, barcode) {
   ) || null;
 }
 
-// Direct SKU Text & Alias Search (returns exact SKUs; tax badges stay hidden on Counter UI)
+// Direct SKU Text & Alias Search
 export function searchDirectSkuCatalog(catalog, query, limit = 30) {
   const raw = String(query || '').trim().toLowerCase();
   if (!raw) return (catalog || []).slice(0, limit);
   const norm = normalizeAliasToken(raw);
+  const tokens = raw.split(/\s+/).filter(Boolean);
 
   return (catalog || [])
     .filter((p) => {
-      const barcodeMatch = String(p.sku_barcode || '').toLowerCase().includes(raw);
-      const nameMatch = String(p.model_name || '').toLowerCase().includes(raw);
-      const companyMatch = String(p.company || '').toLowerCase().includes(raw);
+      const hay = `${p.sku_barcode || ''} ${p.model_name || ''} ${p.company || ''} ${p.variant_grade || ''}`.toLowerCase();
+      const tokenMatch = tokens.every((t) => hay.includes(t));
       const aliasMatch = Array.isArray(p.model_aliases) && p.model_aliases.some((a) => a.includes(norm));
-      return barcodeMatch || nameMatch || companyMatch || aliasMatch;
+      return tokenMatch || aliasMatch;
     })
     .slice(0, limit);
 }
 
-// --- 2. READ-ONLY QUICK PRICE & STOCK LOOKUP BAR (POS SCREEN) ---
+// --- 2. READ-ONLY QUICK PRICE & STOCK LOOKUP BAR ---
 export function quickLookupProducts(catalog, query, limit = 15) {
   return searchDirectSkuCatalog(catalog, query, limit).map((p) => ({
     id: p.id,
@@ -52,18 +90,21 @@ export function quickLookupProducts(catalog, query, limit = 15) {
     variant_grade: p.variant_grade || '',
     colour: p.colour || '',
     stock_qty: Number(p.actual_stock_qty ?? p.stock_qty ?? 0),
+    price_default: Number(p.price_default ?? p.price_trade_b ?? 0),
     price_trade_a: Number(p.price_trade_a || 0),
     price_trade_b: Number(p.price_trade_b || 0),
     price_trade_c: Number(p.price_trade_c || 0),
+    price_trade_d: Number(p.price_trade_d || 0),
     price_retail: Number(p.price_retail || 0)
   }));
 }
 
-// --- 3. COMPLETE ITEM & ATTRIBUTE EDITOR (SINGLE + BULK GRID CRUD) ---
+// --- 3. COMPLETE ITEM & ATTRIBUTE EDITOR (6 PRICE TIERS) ---
 export function sanitizeProductPayload(item) {
   if (!String(item.model_name || '').trim()) {
     throw new Error('Model / Item Name is required.');
   }
+  const defPrice = Number(item.price_default ?? item.price_trade_b ?? 0);
   return {
     ...(item.id ? { id: Number(item.id) } : {}),
     sku_barcode: String(item.sku_barcode || '').trim() || `SKU-${Date.now().toString().slice(-6)}`,
@@ -78,12 +119,15 @@ export function sanitizeProductPayload(item) {
     hsn_code: String(item.hsn_code || '8517').trim(),
     gst_rate: Number(item.gst_rate ?? 18),
     cost_price: Number(item.cost_price || 0),
-    price_trade_a: Number(item.price_trade_a || 0),
-    price_trade_b: Number(item.price_trade_b || 0),
-    price_trade_c: Number(item.price_trade_c || 0),
-    price_retail: Number(item.price_retail || 0),
+    price_default: defPrice,
+    price_trade_a: Number(item.price_trade_a ?? defPrice),
+    price_trade_b: Number(item.price_trade_b ?? defPrice),
+    price_trade_c: Number(item.price_trade_c ?? defPrice),
+    price_trade_d: Number(item.price_trade_d ?? defPrice),
+    price_retail: Number(item.price_retail ?? defPrice),
     actual_stock_qty: Number(item.actual_stock_qty ?? 0),
-    statutory_stock_qty: Number(item.statutory_stock_qty ?? 0)
+    statutory_stock_qty: Number(item.statutory_stock_qty ?? 0),
+    is_active: true
   };
 }
 
@@ -179,7 +223,7 @@ export async function submitStockAudit(entries, notes = 'Physical Stock Audit') 
   return data;
 }
 
-// --- 5. EXISTING INTERNAL BIN TRANSFER & QUICK-ADD LOCAL ITEM ---
+// --- 5. INTERNAL BIN TRANSFER & QUICK-ADD LOCAL ITEM ---
 export async function transferStockBin({ productId, qty, fromBin, toBin, reason, user = 'STAFF' }) {
   if (!productId || Number(qty) <= 0) throw new Error('Valid product and positive quantity required.');
   if (fromBin === toBin) throw new Error('Source and destination bins cannot be the same.');
