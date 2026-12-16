@@ -1,6 +1,6 @@
 import { supabase, isConfigured } from '../config/supabase.js';
 
-// --- 1. DEFAULT .XLSX TEMPLATE DEFINITIONS ---
+// --- 1. DEFAULT .XLSX TEMPLATE DEFINITIONS (6 TIERS + EDITABLE SUPPLIERS) ---
 export const TEMPLATE_SCHEMAS = {
   PRODUCTS: {
     filename: 'VTEL_TEMPLATE_PRODUCTS.xlsx',
@@ -8,8 +8,8 @@ export const TEMPLATE_SCHEMAS = {
     headers: [
       'sku_barcode', 'category', 'company', 'model_name', 'variant_grade', 'colour',
       'tax_category', 'gst_full_price', 'gst_official_price', 'hsn_code', 'gst_rate',
-      'cost_price', 'price_trade_a', 'price_trade_b', 'price_trade_c', 'price_retail',
-      'actual_stock_qty', 'statutory_stock_qty'
+      'cost_price', 'price_default', 'price_trade_a', 'price_trade_b', 'price_trade_c',
+      'price_trade_d', 'price_retail', 'actual_stock_qty', 'statutory_stock_qty'
     ],
     sampleRow: {
       sku_barcode: 'SKU-1001',
@@ -24,9 +24,11 @@ export const TEMPLATE_SCHEMAS = {
       hsn_code: '8517',
       gst_rate: 18,
       cost_price: 1450,
+      price_default: 1800,
       price_trade_a: 1650,
-      price_trade_b: 1750,
-      price_trade_c: 1850,
+      price_trade_b: 1700,
+      price_trade_c: 1750,
+      price_trade_d: 1780,
       price_retail: 2200,
       actual_stock_qty: 10,
       statutory_stock_qty: 6
@@ -35,26 +37,34 @@ export const TEMPLATE_SCHEMAS = {
   CUSTOMERS: {
     filename: 'VTEL_TEMPLATE_CUSTOMERS.xlsx',
     sheetName: 'Customers',
-    headers: ['shop_name', 'phone', 'customer_type', 'gstin', 'credit_limit', 'opening_balance'],
+    headers: ['shop_name', 'phone', 'customer_type', 'gstin', 'state_code', 'credit_limit', 'opening_balance', 'address'],
     sampleRow: {
       shop_name: 'FixTech Mobiles',
       phone: '9876543210',
-      customer_type: 'TRADE_B',
+      customer_type: 'DEFAULT',
       gstin: '',
-      credit_limit: 25000,
-      opening_balance: 4500
+      state_code: '29',
+      credit_limit: 10000,
+      opening_balance: 0,
+      address: 'Mysuru'
     }
   },
   SUPPLIERS: {
     filename: 'VTEL_TEMPLATE_SUPPLIERS.xlsx',
     sheetName: 'Suppliers',
-    headers: ['name', 'phone', 'market_location', 'settlement_cycle', 'opening_payable'],
+    headers: ['name', 'phone', 'market_location', 'settlement_cycle', 'opening_payable', 'gstin', 'address', 'city', 'state', 'email', 'notes'],
     sampleRow: {
       name: 'National Spares Hub',
       phone: '9880011223',
       market_location: 'SP Road',
       settlement_cycle: 'WEEKLY',
-      opening_payable: 12000
+      opening_payable: 0,
+      gstin: '',
+      address: '',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      email: '',
+      notes: ''
     }
   },
   OPENING_BALANCES: {
@@ -70,7 +80,6 @@ export const TEMPLATE_SCHEMAS = {
   }
 };
 
-// Helper: Download any array of objects as .xlsx using SheetJS (window.XLSX)
 export function downloadWorkbookXlsx(sheets = [], filename = 'export.xlsx', xlsxLib = globalThis.XLSX) {
   if (!xlsxLib || !xlsxLib.utils) {
     throw new Error('SheetJS (XLSX) library is not loaded in the browser.');
@@ -94,7 +103,9 @@ export function downloadTemplate(templateKey, xlsxLib = globalThis.XLSX) {
   );
 }
 
-// --- 2. DRY-RUN VALIDATOR + UNBALANCED OPENING BALANCE SUSPENSE ROUTING ---
+// --- 2. DRY-RUN VALIDATOR (9/10-DIGIT PHONES, 6 PRICE TIERS & HEADER GUARD) ---
+const VALID_CUSTOMER_TIERS = ['DEFAULT', 'TRADE_A', 'TRADE_B', 'TRADE_C', 'TRADE_D', 'RETAIL'];
+
 export function dryRunValidateImport(entityType, rawRows = []) {
   const type = String(entityType || '').toUpperCase();
   const validRows = [];
@@ -104,8 +115,29 @@ export function dryRunValidateImport(entityType, rawRows = []) {
     return { validRows: [], errors: ['Uploaded file contains no data rows.'], suspenseLine: null, isBalanced: true };
   }
 
+  // Catch wrong dropdown selection immediately before validating every row
+  const sampleKeys = Object.keys(rawRows[0] || {});
+  if (type === 'PRODUCTS' && !sampleKeys.includes('model_name')) {
+    if (sampleKeys.includes('settlement_cycle') || (sampleKeys.includes('name') && !sampleKeys.includes('sku_barcode'))) {
+      return {
+        validRows: [],
+        errors: ['Wrong Import Type selected: This is a Suppliers file. Please select "Suppliers" in the dropdown above and re-upload.'],
+        suspenseLine: null,
+        isBalanced: true
+      };
+    }
+    if (sampleKeys.includes('shop_name')) {
+      return {
+        validRows: [],
+        errors: ['Wrong Import Type selected: This is a Customers file. Please select "Customers" in the dropdown above and re-upload.'],
+        suspenseLine: null,
+        isBalanced: true
+      };
+    }
+  }
+
   rawRows.forEach((row, idx) => {
-    const rowNo = idx + 2; // Excel row number (header = row 1)
+    const rowNo = idx + 2;
 
     if (type === 'PRODUCTS') {
       const model = String(row.model_name || '').trim();
@@ -114,10 +146,12 @@ export function dryRunValidateImport(entityType, rawRows = []) {
         errors.push(`Row ${rowNo}: model_name is required.`);
         return;
       }
+      const defPrice = Number(row.price_default ?? row.price_trade_b ?? 0);
       validRows.push({
+        item_type: 'PART',
         sku_barcode: barcode || `IMP-${Date.now().toString().slice(-5)}-${rowNo}`,
         category: String(row.category || 'COMBO').trim().toUpperCase(),
-        company: String(row.company || '').trim(),
+        company: String(row.company || '').trim() || 'GENERIC',
         model_name: model,
         variant_grade: String(row.variant_grade || 'STANDARD').trim(),
         colour: String(row.colour || '').trim(),
@@ -129,29 +163,39 @@ export function dryRunValidateImport(entityType, rawRows = []) {
         hsn_code: String(row.hsn_code || '8517').trim(),
         gst_rate: Number(row.gst_rate ?? 18),
         cost_price: Number(row.cost_price || 0),
-        price_trade_a: Number(row.price_trade_a || 0),
-        price_trade_b: Number(row.price_trade_b || 0),
-        price_trade_c: Number(row.price_trade_c || 0),
-        price_retail: Number(row.price_retail || 0),
-        actual_stock_qty: Number(row.actual_stock_qty || 0),
-        statutory_stock_qty: Number(row.statutory_stock_qty || 0)
+        price_default: defPrice,
+        price_trade_a: Number(row.price_trade_a ?? defPrice),
+        price_trade_b: Number(row.price_trade_b ?? defPrice),
+        price_trade_c: Number(row.price_trade_c ?? defPrice),
+        price_trade_d: Number(row.price_trade_d ?? defPrice),
+        price_retail: Number(row.price_retail ?? defPrice),
+        actual_stock_qty: Math.round(Number(row.actual_stock_qty || 0)),
+        statutory_stock_qty: Math.round(Number(row.statutory_stock_qty || 0)),
+        is_active: true
       });
     } else if (type === 'CUSTOMERS') {
       const name = String(row.shop_name || '').trim();
-      const phone = String(row.phone || '').replace(/\D/g, '');
-      if (!name || phone.length < 10) {
-        errors.push(`Row ${rowNo}: Valid shop_name and 10-digit phone are required.`);
+      const rawPhone = String(row.phone || '').trim();
+      const digitsOnly = rawPhone.replace(/\D/g, '');
+      const isPlaceholder = rawPhone.toUpperCase().startsWith('NO-PHONE-');
+      const phone = isPlaceholder ? rawPhone : digitsOnly;
+
+      if (!name || (!isPlaceholder && phone.length < 9)) {
+        errors.push(`Row ${rowNo}: Valid shop_name and 9-to-10 digit phone are required.`);
         return;
       }
+      const rawTier = String(row.customer_type || 'DEFAULT').trim().toUpperCase();
+      const gstin = String(row.gstin || '').trim().toUpperCase();
       validRows.push({
         shop_name: name,
         phone,
-        customer_type: ['TRADE_A', 'TRADE_B', 'TRADE_C', 'RETAIL'].includes(String(row.customer_type || '').toUpperCase())
-          ? String(row.customer_type).toUpperCase()
-          : 'TRADE_B',
-        gstin: String(row.gstin || '').trim() || null,
+        customer_type: VALID_CUSTOMER_TIERS.includes(rawTier) ? rawTier : 'DEFAULT',
+        gstin: gstin && gstin !== 'NAN' ? gstin : null,
+        state_code: String(row.state_code || '29').trim() || '29',
         credit_limit: Number(row.credit_limit || 10000),
-        current_balance: Number(row.opening_balance || 0)
+        current_balance: Number(row.opening_balance || 0),
+        address: String(row.address || '').trim(),
+        hdpos_customer_code: String(row.hdpos_customer_code || '').trim() || null
       });
     } else if (type === 'SUPPLIERS') {
       const name = String(row.name || '').trim();
@@ -159,14 +203,21 @@ export function dryRunValidateImport(entityType, rawRows = []) {
         errors.push(`Row ${rowNo}: Supplier name is required.`);
         return;
       }
+      const gstin = String(row.gstin || '').trim().toUpperCase();
       validRows.push({
         name,
-        phone: String(row.phone || '').trim() || null,
+        phone: String(row.phone || '').trim() || '',
         market_location: String(row.market_location || '').trim(),
         settlement_cycle: ['DAILY', 'WEEKLY', 'MONTHLY'].includes(String(row.settlement_cycle || '').toUpperCase())
           ? String(row.settlement_cycle).toUpperCase()
           : 'WEEKLY',
-        current_payable: Number(row.opening_payable || 0)
+        current_payable: Number(row.opening_payable || 0),
+        gstin: gstin && gstin !== 'NAN' ? gstin : null,
+        address: String(row.address || '').trim(),
+        city: String(row.city || '').trim(),
+        state: String(row.state || '').trim(),
+        email: String(row.email || '').trim(),
+        notes: String(row.notes || '').trim()
       });
     } else if (type === 'OPENING_BALANCES') {
       const account = String(row.account || '').trim();
@@ -185,7 +236,6 @@ export function dryRunValidateImport(entityType, rawRows = []) {
     }
   });
 
-  // Auto-balance Opening Balances via "Opening Balance Suspense"
   let suspenseLine = null;
   let sumDr = 0;
   let sumCr = 0;
@@ -218,7 +268,7 @@ export function dryRunValidateImport(entityType, rawRows = []) {
   };
 }
 
-// --- 3. COMMIT VALIDATED BULK IMPORT TO SUPABASE ---
+// --- 3. COMMIT VALIDATED BULK IMPORT TO SUPABASE (250-ROW BATCHES) ---
 export async function commitBulkImport(dryRunResult, { isStatutory = false, openingDate = new Date().toISOString().slice(0, 10) } = {}) {
   if (!dryRunResult?.validRows?.length) {
     throw new Error('No valid rows available to import.');
@@ -234,22 +284,36 @@ export async function commitBulkImport(dryRunResult, { isStatutory = false, open
     };
   }
 
+  const BATCH_SIZE = 250;
+
   if (entityType === 'PRODUCTS') {
-    const { error } = await supabase.from('products').upsert(validRows, { onConflict: 'sku_barcode' });
-    if (error) throw error;
+    for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
+      const chunk = validRows.slice(i, i + BATCH_SIZE);
+      const { error } = await supabase.from('products').upsert(chunk, { onConflict: 'sku_barcode' });
+      if (error) throw error;
+    }
     return { success: true, importedCount: validRows.length };
   }
 
   if (entityType === 'CUSTOMERS') {
-    const { error } = await supabase.from('customers').upsert(validRows, { onConflict: 'phone' });
-    if (error) throw error;
+    for (let i = 0; i < validRows.length; i += BATCH_SIZE) {
+      const chunk = validRows.slice(i, i + BATCH_SIZE);
+      const { error } = await supabase.from('customers').upsert(chunk, { onConflict: 'phone' });
+      if (error) throw error;
+    }
     return { success: true, importedCount: validRows.length };
   }
 
   if (entityType === 'SUPPLIERS') {
-    const { error } = await supabase.from('suppliers').insert(validRows);
-    if (error) throw error;
-    return { success: true, importedCount: validRows.length };
+    const { data: existing } = await supabase.from('suppliers').select('name');
+    const existingSet = new Set((existing || []).map((s) => String(s.name || '').trim().toUpperCase()));
+    const freshRows = validRows.filter((r) => !existingSet.has(r.name.toUpperCase()));
+    for (let i = 0; i < freshRows.length; i += BATCH_SIZE) {
+      const chunk = freshRows.slice(i, i + BATCH_SIZE);
+      const { error } = await supabase.from('suppliers').insert(chunk);
+      if (error) throw error;
+    }
+    return { success: true, importedCount: freshRows.length };
   }
 
   if (entityType === 'OPENING_BALANCES') {
@@ -276,7 +340,7 @@ export function buildReorderEngineStockRows(products = []) {
     BARCODE: String(p.sku_barcode || '').trim(),
     ITEMNAME: String(p.model_name || '').trim(),
     STOCK: Number(p.actual_stock_qty ?? 0),
-    SALESPRICE: Number(p.price_trade_b ?? p.price_retail ?? 0),
+    SALESPRICE: Number(p.price_default ?? p.price_trade_b ?? p.price_retail ?? 0),
     COSTPRICE: Number(p.cost_price ?? 0),
     UNIQUEITEMNAME: String(p.model_name || '').trim(),
     UFTYPE: String(p.variant_grade || '').trim(),
@@ -321,7 +385,7 @@ export async function exportReorderEngineFiles(xlsxLib = globalThis.XLSX) {
   const sinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
   const [{ data: products, error: pErr }, { data: invItems, error: sErr }] = await Promise.all([
-    supabase.from('products').select('sku_barcode, category, model_name, variant_grade, colour, actual_stock_qty, price_trade_b, price_retail, cost_price'),
+    supabase.from('products').select('sku_barcode, category, model_name, variant_grade, colour, actual_stock_qty, price_default, price_trade_b, price_retail, cost_price'),
     supabase.from('invoice_items').select('qty, products(sku_barcode, category), invoices!inner(created_at, status)').gte('invoices.created_at', sinceIso).neq('invoices.status', 'VOID')
   ]);
 
