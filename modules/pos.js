@@ -1,14 +1,18 @@
 import { supabase, isConfigured } from '../config/supabase.js';
 
-// --- 1. TIER PRICE & CART ENGINE (Backward-Compatible + F2-F7 Hotkey Ready) ---
-export function getTierPrice(product, customerType = 'TRADE_B') {
+// --- 1. TIER PRICE & CART ENGINE (6 Tiers incl. DEFAULT + Row Stock Tracking) ---
+export function getTierPrice(product, customerType = 'DEFAULT') {
+  const defaultRate = Number(product.price_default ?? product.price_trade_b ?? 0);
   const map = {
-    TRADE_A: Number(product.price_trade_a || 0),
-    TRADE_B: Number(product.price_trade_b || 0),
-    TRADE_C: Number(product.price_trade_c || 0),
-    RETAIL: Number(product.price_retail || 0)
+    DEFAULT: defaultRate,
+    TRADE_A: Number(product.price_trade_a || defaultRate),
+    TRADE_B: Number(product.price_trade_b || defaultRate),
+    TRADE_C: Number(product.price_trade_c || defaultRate),
+    TRADE_D: Number(product.price_trade_d || defaultRate),
+    RETAIL: Number(product.price_retail || defaultRate)
   };
-  return map[customerType] ?? Number(product.price_trade_b || 0);
+  const key = String(customerType || 'DEFAULT').toUpperCase();
+  return map[key] ?? defaultRate;
 }
 
 export class PosCartEngine {
@@ -20,8 +24,9 @@ export class PosCartEngine {
     this.selectedIndex = -1;
   }
 
-  addItem(product, customerType = 'TRADE_B', qty = 1) {
-    const unitPrice = getTierPrice(product, customerType);
+  addItem(product, customerType = 'DEFAULT', qty = 1, overrideUnitPrice = null) {
+    const unitPrice = overrideUnitPrice !== null ? Number(overrideUnitPrice) : getTierPrice(product, customerType);
+    const availableStock = Number(product.stock_qty ?? product.actual_stock_qty ?? 0);
     const existingIdx = this.items.findIndex(
       (i) => i.product_id === product.id && i.qty > 0 && qty > 0
     );
@@ -33,8 +38,12 @@ export class PosCartEngine {
         product_id: product.id,
         sku_barcode: product.sku_barcode || '',
         name: product.model_name,
+        category: product.category || 'COMBO',
         qty,
+        stock_qty: availableStock,
+        is_market_sourced: availableStock <= 0,
         actual_price: unitPrice,
+        default_price: Number(product.price_default ?? unitPrice),
         line_discount: 0,
         line_discount_type: 'FLAT'
       });
@@ -46,8 +55,15 @@ export class PosCartEngine {
   updateQty(index, newQty) {
     if (!this.items[index]) return this.getSummary();
     const q = Number(newQty);
-    if (q === 0) this.items.splice(index, 1);
-    else this.items[index].qty = q;
+    if (q === 0) {
+      this.items.splice(index, 1);
+      this.selectedIndex = Math.min(this.selectedIndex, this.items.length - 1);
+    } else {
+      this.items[index].qty = q;
+      if (q > this.items[index].stock_qty) {
+        this.items[index].is_market_sourced = true;
+      }
+    }
     return this.getSummary();
   }
 
@@ -61,6 +77,12 @@ export class PosCartEngine {
     if (!this.items[index]) return this.getSummary();
     this.items[index].line_discount = Math.max(0, Number(val || 0));
     this.items[index].line_discount_type = type;
+    return this.getSummary();
+  }
+
+  toggleMarketSourced(index) {
+    if (!this.items[index]) return this.getSummary();
+    this.items[index].is_market_sourced = !this.items[index].is_market_sourced;
     return this.getSummary();
   }
 
@@ -141,7 +163,7 @@ export function classifyOmniboxInput(keystrokeTimestamps, text) {
   return { mode: 'TEXT_SEARCH', query: clean };
 }
 
-// --- 3. INLINE CUSTOMER SEARCH, QUICK-ADD & PREV BAL BADGE (OPTION A) ---
+// --- 3. INLINE CUSTOMER SEARCH, QUICK-ADD (9+ DIGITS) & PREV BAL BADGE ---
 export function canViewPrevBalance(role, settings = {}) {
   if (role === 'ADMIN' || role === 'DELEGATE_ACCOUNTANT') return true;
   if (role === 'COUNTER') return Boolean(settings.show_prev_bal_counter);
@@ -160,19 +182,21 @@ export function searchCustomers(customersList, query, limit = 15) {
     .slice(0, limit);
 }
 
-export async function quickAddCustomer({ shopName, phone, customerType = 'TRADE_B', gstin = '' }) {
+export async function quickAddCustomer({ shopName, phone, customerType = 'DEFAULT', gstin = '' }) {
   const cleanName = String(shopName || '').trim();
   const cleanPhone = String(phone || '').replace(/\D/g, '');
-  if (!cleanName || cleanPhone.length < 10) {
-    throw new Error('Customer Shop Name and valid 10-digit Phone are required.');
+  if (!cleanName || cleanPhone.length < 9) {
+    throw new Error('Customer Shop Name and valid 9-to-10 digit Phone are required.');
   }
   const payload = {
     shop_name: cleanName,
     phone: cleanPhone,
     customer_type: customerType,
-    gstin: String(gstin || '').trim() || null
+    gstin: String(gstin || '').trim().toUpperCase() || null
   };
-  if (!supabase || !isConfigured()) return { success: true, offlineMock: true, data: { id: Date.now(), ...payload, current_balance: 0 } };
+  if (!supabase || !isConfigured()) {
+    return { success: true, offlineMock: true, data: { id: Date.now(), ...payload, current_balance: 0 } };
+  }
 
   const { data, error } = await supabase.from('customers').insert(payload).select().single();
   if (error) throw error;
@@ -251,7 +275,7 @@ export async function submitPosCheckout({
     p_cash_paid: Number(cashPaid || 0),
     p_upi_paid: upiCalc.totalUpi,
     p_neft_paid: Number(neftPaid || 0),
-    p_neft_utr: String(neftUtr || '').trim() || null, // Optional UTR
+    p_neft_utr: String(neftUtr || '').trim() || null,
     p_points_redeemed: Number(cartSummary.pointsRedeemed || 0),
     p_invoice_discount: Number(cartSummary.invoiceDiscountAmount || 0),
     p_bill_type: billType,
@@ -260,7 +284,6 @@ export async function submitPosCheckout({
   });
   if (error) throw error;
 
-  // Record granular split UPI rows + post commission expense if applicable
   if (upiCalc.rows.length > 0 && data?.memo_no) {
     const { data: invRow } = await supabase.from('invoices').select('id').eq('invoice_no', data.memo_no).single();
     if (invRow?.id) {

@@ -3,53 +3,115 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0f172a" />
-  <link rel="manifest" href="./manifest.json" />
   <title>VTEL POS & Accounting PWA</title>
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.json" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class'
+    };
+  </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg-canvas: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-muted: #f1f5f9;
+      --border-subtle: #e2e8f0;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --accent-primary: #4f46e5;
+      --accent-hover: #4338ca;
+    }
+    html.dark {
+      --bg-canvas: #0b1120;
+      --bg-surface: #111827;
+      --bg-muted: #1e293b;
+      --border-subtle: #334155;
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --accent-primary: #6366f1;
+      --accent-hover: #4f46e5;
+    }
+    body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .surface-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+    }
+    .surface-muted {
+      background-color: var(--bg-muted);
+      border: 1px solid var(--border-subtle);
+    }
+  </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+<body class="min-h-screen font-sans antialiased selection:bg-indigo-100 selection:text-indigo-900">
 
   <!-- PIN + OPTIONAL 2FA LOGIN OVERLAY -->
-  <div id="pin-screen" class="fixed inset-0 bg-slate-950 flex items-center justify-center z-50 p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 w-full max-w-sm shadow-2xl text-center">
-      <div class="text-2xl font-bold tracking-tight text-emerald-400">VTEL POS</div>
-      <p class="text-xs text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
+  <div id="pin-screen" class="fixed inset-0 bg-slate-100 dark:bg-slate-950 flex items-center justify-center z-50 p-4">
+    <div class="surface-card rounded-2xl p-8 w-full max-w-sm shadow-xl text-center">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 mb-3">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+        </svg>
+      </div>
+      <div class="text-xl font-bold tracking-tight">VTEL POS</div>
+      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
 
-      <input id="pin-input" type="password" maxlength="6" placeholder="••••"
-        class="mt-5 w-full text-center text-2xl tracking-[0.5em] bg-slate-800 border border-slate-700 rounded-xl py-3 focus:outline-none focus:border-emerald-400" />
+      <input id="pin-input" type="password" maxlength="6" placeholder="••••" autofocus
+        class="mt-5 w-full text-center text-2xl tracking-[0.5em] surface-muted rounded-xl py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
 
       <div id="totp-box" class="hidden mt-3">
         <input id="totp-input" type="text" maxlength="6" placeholder="6-Digit Authenticator 2FA Code"
-          class="w-full text-center text-sm tracking-[0.3em] bg-slate-800 border border-amber-500/60 rounded-xl py-2.5 focus:outline-none" />
+          class="w-full text-center text-sm tracking-[0.3em] surface-muted rounded-xl py-2.5 focus:outline-none focus:ring-2 focus:ring-amber-500" />
       </div>
 
-      <button id="pin-submit" class="mt-4 w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl transition">
+      <button id="pin-submit" class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition">
         Unlock System
       </button>
-      <p id="pin-error" class="text-rose-400 text-xs mt-3 hidden"></p>
+      <p id="pin-error" class="text-rose-600 text-xs mt-3 hidden"></p>
     </div>
   </div>
 
   <!-- MAIN APPLICATION SHELL -->
   <div id="app-shell" class="hidden flex flex-col min-h-screen">
-    <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+    <header class="bg-slate-900 text-white border-b border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
       <div class="flex items-center gap-3">
-        <span class="font-bold text-lg text-emerald-400" id="header-shop-name">VTEL Spares & Service</span>
-        <span id="role-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700"></span>
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+          <span class="font-bold text-base tracking-tight" id="header-shop-name">VTEL Spares & Service</span>
+        </div>
+        <span id="role-badge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-200 border border-slate-700"></span>
       </div>
       <div class="flex items-center gap-2 text-xs">
-        <button id="btn-install-pwa" class="hidden bg-sky-600 hover:bg-sky-500 text-white font-semibold px-3 py-1.5 rounded-lg">Install App</button>
-        <span id="net-status" class="px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800">Online</span>
-        <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-700">0 Queued</span>
-        <button id="btn-logout" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg border border-slate-700">Switch Role / Lock</button>
+        <span id="net-status" class="px-2.5 py-1 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-800 font-medium">Online</span>
+        <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-md bg-amber-950 text-amber-300 border border-amber-700 font-medium">0 Queued</span>
+        <button id="btn-install-pwa" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg font-medium transition">
+          Install App
+        </button>
+        <button id="btn-theme-toggle" title="Switch Daylight / Midnight Theme"
+          class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-700 inline-flex items-center gap-1.5 transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+          <span id="theme-label">Midnight</span>
+        </button>
+        <button id="btn-logout" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 font-medium transition">
+          Switch Role / Lock
+        </button>
       </div>
     </header>
 
-    <nav id="module-nav" class="bg-slate-900/60 border-b border-slate-800 px-4 py-2 flex flex-wrap gap-2 text-xs"></nav>
-    <main id="workspace" class="flex-1 p-4 max-w-7xl w-full mx-auto"></main>
+    <nav id="module-nav" class="surface-card border-x-0 border-t-0 px-4 py-2 flex flex-wrap gap-1.5 text-xs shadow-2xs"></nav>
+    <main id="workspace" class="flex-1 p-3 md:p-4 max-w-[1440px] w-full mx-auto"></main>
   </div>
 
   <script type="module">
@@ -78,6 +140,45 @@
       renderAdminBatchBSettingsPanel
     } from './ui/batch-b-workspace.js';
 
+    // Theme Initialization (Clean Daylight Pro by default; optional Midnight Counter)
+    const savedTheme = localStorage.getItem('vtel_ui_theme') || 'light';
+    if (savedTheme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+
+    const updateThemeButton = () => {
+      const isDark = document.documentElement.classList.contains('dark');
+      document.getElementById('theme-label').textContent = isDark ? 'Daylight' : 'Midnight';
+    };
+    updateThemeButton();
+
+    document.getElementById('btn-theme-toggle').addEventListener('click', () => {
+      document.documentElement.classList.toggle('dark');
+      const mode = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+      localStorage.setItem('vtel_ui_theme', mode);
+      updateThemeButton();
+    });
+
+    // Optional PWA Service Worker & Install Prompt
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+    let deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      document.getElementById('btn-install-pwa')?.classList.remove('hidden');
+    });
+    document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      document.getElementById('btn-install-pwa').classList.add('hidden');
+    });
+
     const MODULES = [
       { id: 'pos', label: 'Counter POS' },
       { id: 'stock', label: 'Items & Stock Audit' },
@@ -93,32 +194,13 @@
     let catalog = [];
     let stopAutoLock = null;
     let currentModule = 'pos';
-    let deferredInstallPrompt = null;
-
-    // PWA Install Prompt & Service Worker Registration
-    const installBtn = document.getElementById('btn-install-pwa');
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredInstallPrompt = e;
-      installBtn.classList.remove('hidden');
-    });
-    installBtn.addEventListener('click', async () => {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice;
-      deferredInstallPrompt = null;
-      installBtn.classList.add('hidden');
-    });
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW registration skipped:', err));
-    }
 
     onNetworkChange(async (online) => {
       const el = document.getElementById('net-status');
       el.textContent = online ? 'Online' : 'Offline Mode';
       el.className = online
-        ? 'px-2.5 py-1 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800'
-        : 'px-2.5 py-1 rounded-full bg-amber-950 text-amber-300 border border-amber-700';
+        ? 'px-2.5 py-1 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-800 font-medium'
+        : 'px-2.5 py-1 rounded-md bg-amber-950 text-amber-300 border border-amber-700 font-medium';
       if (online) await flushOutbox();
       refreshOutboxBadge();
     });
@@ -150,6 +232,7 @@
       } else {
         errEl.classList.add('hidden');
       }
+      setTimeout(() => document.getElementById('pin-input')?.focus(), 50);
     };
 
     const handleLogin = async () => {
@@ -201,7 +284,7 @@
       );
       const nav = document.getElementById('module-nav');
       nav.innerHTML = allowed
-        .map((m) => `<button data-mod="${m.id}" class="nav-btn px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-600 hover:text-slate-950 font-medium transition">${m.label}</button>`)
+        .map((m) => `<button data-mod="${m.id}" class="nav-btn px-3 py-1.5 rounded-lg font-medium transition">${m.label}</button>`)
         .join('');
 
       nav.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -211,8 +294,19 @@
       if (allowed.length > 0) renderActiveModule(allowed[0].id);
     }
 
+    function updateActiveNavStyle(modId) {
+      document.querySelectorAll('#module-nav .nav-btn').forEach((btn) => {
+        if (btn.dataset.mod === modId) {
+          btn.className = 'nav-btn px-3 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white shadow-2xs transition';
+        } else {
+          btn.className = 'nav-btn px-3 py-1.5 rounded-lg font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition';
+        }
+      });
+    }
+
     async function renderActiveModule(modId) {
       currentModule = modId;
+      updateActiveNavStyle(modId);
       const ws = document.getElementById('workspace');
       const session = getSession();
       if (!session) return showPinScreen();
@@ -238,22 +332,22 @@
       } else if (modId === 'gst-register') {
         const invoices = await loadSavedGstInvoices();
         ws.innerHTML = `
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <div class="surface-card rounded-xl p-5 shadow-2xs">
             <div class="flex justify-between items-center mb-4">
-              <h2 class="font-bold text-base text-emerald-400">Saved GST Invoices Register (On-Demand Tax Print)</h2>
-              <button id="btn-export-gstr1" class="bg-emerald-500 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs">Export GSTR-1 CSV</button>
+              <h2 class="font-bold text-base text-indigo-600 dark:text-indigo-400">Saved GST Invoices Register (On-Demand Tax Print)</h2>
+              <button id="btn-export-gstr1" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs">Export GSTR-1 CSV</button>
             </div>
-            <table class="w-full text-xs text-left">
-              <thead><tr class="border-b border-slate-800 text-slate-400"><th>GST Invoice No</th><th>Customer</th><th>GSTIN</th><th>Taxable</th><th>Grand Total</th><th>Action</th></tr></thead>
+            <table class="w-full text-xs text-left tabular-nums">
+              <thead><tr class="border-b border-slate-200 dark:border-slate-800 text-slate-500"><th>GST Invoice No</th><th>Customer</th><th>GSTIN</th><th>Taxable</th><th>Grand Total</th><th>Action</th></tr></thead>
               <tbody>
                 ${invoices.map((inv, i) => `
-                  <tr class="border-b border-slate-800/60">
-                    <td class="py-2 font-semibold">${inv.gst_invoice_no}</td>
-                    <td class="py-2">${inv.customer_name}</td>
-                    <td class="py-2">${inv.customer_gstin || 'B2C'}</td>
-                    <td class="py-2">₹${Number(inv.taxable_total).toFixed(2)}</td>
-                    <td class="py-2 font-bold">₹${Number(inv.gst_grand_total).toFixed(2)}</td>
-                    <td class="py-2"><button data-idx="${i}" class="print-gst bg-slate-800 px-2.5 py-1 rounded hover:bg-emerald-600 hover:text-slate-950">Print Tax Invoice</button></td>
+                  <tr class="border-b border-slate-100 dark:border-slate-800/60">
+                    <td class="py-2.5 font-semibold">${inv.gst_invoice_no}</td>
+                    <td class="py-2.5">${inv.customer_name}</td>
+                    <td class="py-2.5">${inv.customer_gstin || 'B2C'}</td>
+                    <td class="py-2.5">₹${Number(inv.taxable_total).toFixed(2)}</td>
+                    <td class="py-2.5 font-bold">₹${Number(inv.gst_grand_total).toFixed(2)}</td>
+                    <td class="py-2.5"><button data-idx="${i}" class="print-gst surface-muted px-2.5 py-1 rounded-md hover:bg-indigo-600 hover:text-white transition">Print Tax Invoice</button></td>
                   </tr>`).join('')}
               </tbody>
             </table>
@@ -275,41 +369,38 @@
       } else if (modId === 'settings') {
         const currentPerms = appSettings.delegate_permissions || [];
         ws.innerHTML = `
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-3xl space-y-6 text-xs">
+          <div class="surface-card rounded-xl p-6 max-w-3xl space-y-6 text-xs shadow-2xs">
             <div class="flex justify-between items-center">
-              <h2 class="font-bold text-lg text-emerald-400">Admin Settings, Security & Batch B Controls</h2>
-              <button id="btn-force-logout-all" class="bg-rose-600 hover:bg-rose-500 text-white font-bold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
+              <h2 class="font-bold text-lg text-indigo-600 dark:text-indigo-400">Admin Settings, Security & Controls</h2>
+              <button id="btn-force-logout-all" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div><label class="text-slate-400">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
-              <div><label class="text-slate-400">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
-              <div><label class="text-slate-400">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
-              <div><label class="text-slate-400">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 bg-slate-800 rounded p-2" /></div>
+              <div><label class="text-slate-500 font-medium">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+              <div><label class="text-slate-500 font-medium">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+              <div><label class="text-slate-500 font-medium">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
+              <div><label class="text-slate-500 font-medium">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 surface-muted rounded-lg p-2" /></div>
             </div>
-            <label class="flex items-center gap-2 bg-slate-800/70 p-2.5 rounded">
+            <label class="flex items-center gap-2 surface-muted p-2.5 rounded-lg">
               <input id="set-prev-bal-counter" type="checkbox" ${appSettings.show_prev_bal_counter ? 'checked' : ''} />
               <span>Show "Prev Bal" Khata badge to Counter Staff (1111)</span>
             </label>
             <div>
-              <h3 class="font-bold text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
+              <h3 class="font-bold text-slate-600 dark:text-slate-300 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
                 ${DELEGATE_PERMISSION_CATALOG.map((p) => `
-                  <label class="flex items-center gap-2 bg-slate-800/70 p-2 rounded">
+                  <label class="flex items-center gap-2 surface-muted p-2 rounded-lg">
                     <input type="checkbox" class="del-perm-chk" value="${p.key}" ${currentPerms.includes(p.key) ? 'checked' : ''} />
                     <span>${p.label}</span>
                   </label>`).join('')}
               </div>
             </div>
 
-            <!-- 2FA TOTP QR PAIRING MOUNT -->
             <div id="twofa-setup-mount"></div>
-
-            <!-- BATCH B SETTINGS: PRICE MATRIX, PRINT FORMATS, MESSAGING & CARRY-FORWARD ROLLOVER -->
             <div id="batch-b-settings-mount"></div>
 
-            <div class="flex justify-between items-center pt-4 border-t border-slate-800">
-              <button id="btn-save-settings" class="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-lg">Save Core Settings</button>
-              <button id="btn-sandbox-reset" class="bg-rose-950 text-rose-300 border border-rose-800 px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
+            <div class="flex justify-between items-center pt-4 border-t border-slate-200 dark:border-slate-800">
+              <button id="btn-save-settings" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Save Core Settings</button>
+              <button id="btn-sandbox-reset" class="bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
             </div>
           </div>`;
 
