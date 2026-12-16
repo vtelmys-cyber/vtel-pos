@@ -1,605 +1,1450 @@
 import { supabase, isConfigured } from '../config/supabase.js';
-import { saveProductItem, submitStockAudit } from '../modules/stock.js';
-import {
-  DEFAULT_TIER_MARKUP_RULES,
-  calculateTierPricesFromCost,
-  getActiveTaxCategories,
-  getDefaultTaxSlab,
-  attachTabGridNavigation
-} from '../modules/pricing-prints.js';
+import { computeStockAuditPreview } from '../modules/stock.js';
+import { calculatePurchaseLandedSummary } from '../modules/purchase.js';
+import { buildCounterMemoHtml, triggerPrintHtml } from '../prints/thermal-80mm.js';
 
-export async function renderStockPurchaseWorkspace(container, { session, catalog = [], refreshCatalog, initialTab = 'items' }) {
-  let activeTab = initialTab; // 'items' | 'purchase' | 'audit'
-  let searchQuery = '';
-  let selectedCategory = 'ALL';
-  let stockFilter = 'ALL'; // 'ALL' | 'IN_STOCK' | 'ZERO' | 'NEGATIVE'
-  let sortMode = 'ALPHA_ASC'; // 'ALPHA_ASC' | 'ALPHA_DESC' | 'STOCK_DESC' | 'STOCK_ASC' | 'PRICE_ASC' | 'PRICE_DESC'
-  let pageLimit = 100;
+function groupByCategory(items) {
+  const map = new Map();
+  for (const it of items) {
+    const cat = String(it.category || 'UNCATEGORIZED').trim().toUpperCase() || 'UNCATEGORIZED';
+    if (!map.has(cat)) map.set(cat, []);
+    map.get(cat).push(it);
+  }
+  return Array.from(map.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([category, rows]) => ({ category, rows }));
+}
+
+export async function renderStockPurchaseWorkspace(
+  ws,
+  { session, appSettings = {}, catalog = [], refreshCatalog, initialTab = 'items', scope = null }
+) {
+  const isCounter = session?.role === 'COUNTER';
+  const canModify = ['ADMIN', 'DELEGATE_ACCOUNTANT'].includes(session?.role);
+
+  // Strictly isolate Stock tabs vs Purchase tabs so Purchase never appears twice
+  const resolvedScope =
+    scope || (['purchase', 'edit-inv'].includes(initialTab) ? 'purchase' : 'stock');
+
+  const allowedTabs =
+    resolvedScope === 'stock'
+      ? [
+          { id: 'items', label: 'Item & Price Master' },
+          { id: 'audit', label: 'P&L Stock Audit' }
+        ]
+      : canModify
+      ? [
+          { id: 'purchase', label: 'Purchases (Register & New Entry)' },
+          { id: 'edit-inv', label: 'Controlled Sales Invoice Edits' }
+        ]
+      : [];
+
+  if (!allowedTabs.length) {
+    ws.innerHTML = `
+      <div class="surface-card rounded-xl p-6 text-xs border-2 border-amber-300">
+        <div class="font-bold text-amber-700 dark:text-amber-300 text-sm">Access Restricted</div>
+        <p class="text-slate-600 dark:text-slate-300 mt-1">Your role (${session?.role || 'GUEST'}) does not have permission to access Purchases or Bill Edits.</p>
+      </div>`;
+    return;
+  }
+
+  let activeTab = allowedTabs.some((t) => t.id === initialTab) ? initialTab : allowedTabs[0].id;
+
+  // Shared state across tabs
+  let itemQuery = '';
+  let itemCatFilter = 'ALL';
+  let auditEntries = []; // { product_id, model_name, sku_barcode, category, actual_stock_qty, physical_qty, cost_price }
+  let auditNotes = 'Physical Shelf Verification';
 
   let suppliers = [];
-  let appSettings = {};
-  if (supabase && isConfigured()) {
-    const [{ data: supData }, { data: cfgData }] = await Promise.all([
-      supabase.from('suppliers').select('*').order('name'),
-      supabase.rpc('get_safe_app_settings')
-    ]);
-    suppliers = supData || [];
-    appSettings = cfgData || {};
-  }
+  let purchaseBills = [];
+  let purchaseSearch = '';
+  let purHeader = {
+    supplier_id: '',
+    supplier_invoice_no: '',
+    bill_date: new Date().toISOString().slice(0, 10),
+    freight: 0,
+    packing: 0,
+    hamali: 0,
+    round_off: 0,
+    charge_mode: 'APPORTION_TO_COST',
+    notes: ''
+  };
+  let purLines = [];
 
-  let markupRules = JSON.parse(JSON.stringify(appSettings.tier_markup_rules || DEFAULT_TIER_MARKUP_RULES));
-  let purchaseRows = [createEmptyPurchaseRow()];
+  let salesInvoices = [];
+  let invSearch = '';
 
-  function createEmptyPurchaseRow() {
-    const defSlab = getDefaultTaxSlab(appSettings);
-    return {
-      sku_barcode: '',
-      model_name: '',
-      category: 'COMBO',
-      qty: 1,
-      cost_price: '',
-      tax_mode: 'NON_GST', // 'NON_GST' | 'GST'
-      gst_rate: defSlab.rate ?? 18,
-      price_default: '',
-      price_trade_a: '',
-      price_trade_b: '',
-      price_trade_c: '',
-      price_trade_d: '',
-      price_retail: '',
-      gst_official_price: ''
-    };
-  }
-
-  function renderMain() {
-    const distinctCategories = ['ALL', ...Array.from(new Set((catalog || []).map((p) => String(p.category || 'COMBO').toUpperCase()))).sort()];
-
-    container.innerHTML = `
-      <div class="space-y-3 text-xs">
-        <!-- TOP SUB-TABS -->
-        <div class="surface-card rounded-xl p-2 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap gap-1.5">
-            <button data-subtab="items" type="button" class="px-3.5 py-1.5 rounded-lg font-semibold ${activeTab === 'items' ? 'bg-indigo-600 text-white' : 'surface-muted'}">
-              Item & Service Catalog (${catalog.length})
-            </button>
-            <button data-subtab="purchase" type="button" class="px-3.5 py-1.5 rounded-lg font-semibold ${activeTab === 'purchase' ? 'bg-indigo-600 text-white' : 'surface-muted'}">
-              Purchase Entry (Tab Grid)
-            </button>
-            <button data-subtab="audit" type="button" class="px-3.5 py-1.5 rounded-lg font-semibold ${activeTab === 'audit' ? 'bg-indigo-600 text-white' : 'surface-muted'}">
-              Physical Stock Audit
-            </button>
-          </div>
-          <button id="btn-new-item-modal" type="button" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3.5 py-1.5 rounded-lg">
-            + Add New Item / Service
-          </button>
-        </div>
-
-        <div id="sp-tab-body"></div>
-      </div>
-
-      <!-- ADD / EDIT ITEM OR SERVICE MODAL -->
-      <div id="item-editor-modal" class="hidden fixed inset-0 bg-slate-950/60 flex items-center justify-center z-50 p-4">
-        <div class="surface-card rounded-2xl w-full max-w-2xl p-5 shadow-2xl space-y-3 text-xs">
-          <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
-            <h3 class="font-bold text-sm" id="ie-title">Add / Edit Item or Service</h3>
-            <button id="btn-close-ie" type="button" class="surface-muted px-2.5 py-1 rounded-md">Esc</button>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label class="font-medium">Record Type</label>
-              <select id="ie-item-type" class="w-full mt-1 surface-muted rounded-lg p-2">
-                <option value="PART">Spare Part / Product (Track Stock)</option>
-                <option value="SERVICE">Service / Labour (No Stock)</option>
-              </select>
-            </div>
-            <div>
-              <label class="font-medium">SKU / Barcode</label>
-              <input id="ie-barcode" type="text" placeholder="Auto-generated if blank" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Category</label>
-              <input id="ie-category" type="text" value="COMBO" class="w-full mt-1 surface-muted rounded-lg p-2 uppercase" />
-            </div>
-            <div class="md:col-span-2">
-              <label class="font-medium">Model / Item / Service Name *</label>
-              <input id="ie-model" type="text" placeholder="e.g., M31 / M31S (OLED) or Folder Fitting Charge" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Cost Price (After Tax ₹)</label>
-              <input id="ie-cost" type="number" min="0" step="0.01" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Default Price (₹) *</label>
-              <input id="ie-def" type="number" min="0" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2 font-bold" />
-            </div>
-            <div>
-              <label class="font-medium">Super Distributors (₹)</label>
-              <input id="ie-ta" type="number" min="0" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Micro Distributors (₹)</label>
-              <input id="ie-tb" type="number" min="0" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Gold Customers (₹)</label>
-              <input id="ie-tc" type="number" min="0" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Silver Customers (₹)</label>
-              <input id="ie-td" type="number" min="0" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Retail Customers (₹)</label>
-              <input id="ie-ret" type="number" min="0" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">Physical Stock Qty</label>
-              <input id="ie-stk" type="number" step="1" placeholder="0" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-            <div>
-              <label class="font-medium">GST Rate (%)</label>
-              <input id="ie-gst-rate" type="number" step="1" value="18" class="w-full mt-1 surface-muted rounded-lg p-2" />
-            </div>
-          </div>
-          <div class="flex justify-end gap-2 pt-2">
-            <button id="btn-save-ie" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">
-              Save Record
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    container.querySelectorAll('[data-subtab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        activeTab = btn.dataset.subtab;
-        renderMain();
-      });
-    });
-
-    const ieModal = document.getElementById('item-editor-modal');
-    document.getElementById('btn-new-item-modal').addEventListener('click', () => {
-      document.getElementById('ie-title').textContent = 'Add New Spare Part or Service';
-      ['ie-barcode', 'ie-model', 'ie-cost', 'ie-def', 'ie-ta', 'ie-tb', 'ie-tc', 'ie-td', 'ie-ret', 'ie-stk'].forEach((id) => {
-        document.getElementById(id).value = '';
-      });
-      document.getElementById('ie-category').value = 'COMBO';
-      document.getElementById('ie-item-type').value = 'PART';
-      ieModal.classList.remove('hidden');
-      setTimeout(() => document.getElementById('ie-model').focus(), 30);
-    });
-    document.getElementById('btn-close-ie').addEventListener('click', () => ieModal.classList.add('hidden'));
-
-    document.getElementById('btn-save-ie').addEventListener('click', async () => {
-      try {
-        const isService = document.getElementById('ie-item-type').value === 'SERVICE';
-        const defVal = Number(document.getElementById('ie-def').value || 0);
-        await saveProductItem({
-          item_type: isService ? 'SERVICE' : 'PART',
-          sku_barcode: document.getElementById('ie-barcode').value,
-          category: isService ? 'SERVICE' : document.getElementById('ie-category').value,
-          model_name: document.getElementById('ie-model').value,
-          cost_price: Number(document.getElementById('ie-cost').value || 0),
-          price_default: defVal,
-          price_trade_a: Number(document.getElementById('ie-ta').value || defVal),
-          price_trade_b: Number(document.getElementById('ie-tb').value || defVal),
-          price_trade_c: Number(document.getElementById('ie-tc').value || defVal),
-          price_trade_d: Number(document.getElementById('ie-td').value || defVal),
-          price_retail: Number(document.getElementById('ie-ret').value || defVal),
-          actual_stock_qty: isService ? 0 : Number(document.getElementById('ie-stk').value || 0),
-          gst_rate: Number(document.getElementById('ie-gst-rate').value || 18)
-        });
-        ieModal.classList.add('hidden');
-        if (typeof refreshCatalog === 'function') await refreshCatalog();
-        renderMain();
-      } catch (err) {
-        alert(err.message);
-      }
-    });
-
-    const bodyEl = document.getElementById('sp-tab-body');
-    if (activeTab === 'items') renderItemsCatalogTab(bodyEl, distinctCategories);
-    else if (activeTab === 'purchase') renderPurchaseTab(bodyEl);
-    else if (activeTab === 'audit') renderAuditTab(bodyEl);
-  }
-
-  // --- TAB 1: ALPHABETICAL & CATEGORICAL STOCK VIEW ---
-  function renderItemsCatalogTab(targetEl, distinctCategories) {
-    const q = searchQuery.trim().toLowerCase();
-    const tokens = q.split(/\s+/).filter(Boolean);
-
-    let filtered = (catalog || []).filter((p) => {
-      if (selectedCategory !== 'ALL' && String(p.category || 'COMBO').toUpperCase() !== selectedCategory) return false;
-      const stk = Number(p.actual_stock_qty ?? p.stock_qty ?? 0);
-      if (stockFilter === 'IN_STOCK' && stk <= 0) return false;
-      if (stockFilter === 'ZERO' && stk !== 0) return false;
-      if (stockFilter === 'NEGATIVE' && stk >= 0) return false;
-      if (tokens.length) {
-        const hay = `${p.sku_barcode || ''} ${p.model_name || ''} ${p.category || ''} ${p.company || ''}`.toLowerCase();
-        if (!tokens.every((t) => hay.includes(t))) return false;
-      }
-      return true;
-    });
-
-    filtered.sort((a, b) => {
-      const nameA = String(a.model_name || '').toLowerCase();
-      const nameB = String(b.model_name || '').toLowerCase();
-      const stkA = Number(a.actual_stock_qty ?? a.stock_qty ?? 0);
-      const stkB = Number(b.actual_stock_qty ?? b.stock_qty ?? 0);
-      const prA = Number(a.price_default ?? a.price_trade_b ?? 0);
-      const prB = Number(b.price_default ?? b.price_trade_b ?? 0);
-
-      if (sortMode === 'ALPHA_DESC') return nameB.localeCompare(nameA);
-      if (sortMode === 'STOCK_DESC') return stkB - stkA;
-      if (sortMode === 'STOCK_ASC') return stkA - stkB;
-      if (sortMode === 'PRICE_DESC') return prB - prA;
-      if (sortMode === 'PRICE_ASC') return prA - prB;
-      return nameA.localeCompare(nameB);
-    });
-
-    const visibleRows = filtered.slice(0, pageLimit);
-
-    targetEl.innerHTML = `
-      <div class="surface-card rounded-xl p-4 space-y-3">
-        <!-- FILTER & SORT RIBBON -->
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-          <div class="md:col-span-4">
-            <label class="text-[11px] font-semibold">Search Model / Barcode</label>
-            <input id="stk-search" type="text" value="${searchQuery}" placeholder="Type model, brand or barcode..."
-              class="w-full mt-1 surface-muted rounded-lg px-3 py-1.5" />
-          </div>
-          <div class="md:col-span-3">
-            <label class="text-[11px] font-semibold">Filter by Category</label>
-            <select id="stk-cat-filter" class="w-full mt-1 surface-muted rounded-lg px-2.5 py-1.5">
-              ${distinctCategories.map((c) => `<option value="${c}" ${selectedCategory === c ? 'selected' : ''}>${c === 'ALL' ? 'All Categories' : c}</option>`).join('')}
-            </select>
-          </div>
-          <div class="md:col-span-2">
-            <label class="text-[11px] font-semibold">Stock Filter</label>
-            <select id="stk-qty-filter" class="w-full mt-1 surface-muted rounded-lg px-2.5 py-1.5">
-              <option value="ALL" ${stockFilter === 'ALL' ? 'selected' : ''}>All Stock</option>
-              <option value="IN_STOCK" ${stockFilter === 'IN_STOCK' ? 'selected' : ''}>In Stock (&gt; 0)</option>
-              <option value="ZERO" ${stockFilter === 'ZERO' ? 'selected' : ''}>Zero Stock (= 0)</option>
-              <option value="NEGATIVE" ${stockFilter === 'NEGATIVE' ? 'selected' : ''}>Negative (&lt; 0)</option>
-            </select>
-          </div>
-          <div class="md:col-span-3">
-            <label class="text-[11px] font-semibold">Sort Order</label>
-            <select id="stk-sort-mode" class="w-full mt-1 surface-muted rounded-lg px-2.5 py-1.5">
-              <option value="ALPHA_ASC" ${sortMode === 'ALPHA_ASC' ? 'selected' : ''}>Alphabetical: A → Z</option>
-              <option value="ALPHA_DESC" ${sortMode === 'ALPHA_DESC' ? 'selected' : ''}>Alphabetical: Z → A</option>
-              <option value="STOCK_DESC" ${sortMode === 'STOCK_DESC' ? 'selected' : ''}>Stock: High → Low</option>
-              <option value="STOCK_ASC" ${sortMode === 'STOCK_ASC' ? 'selected' : ''}>Stock: Low → High</option>
-              <option value="PRICE_ASC" ${sortMode === 'PRICE_ASC' ? 'selected' : ''}>Default Price: Low → High</option>
-              <option value="PRICE_DESC" ${sortMode === 'PRICE_DESC' ? 'selected' : ''}>Default Price: High → Low</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="flex justify-between items-center text-[11px] text-slate-600">
-          <span>Showing <strong>${visibleRows.length}</strong> of <strong>${filtered.length}</strong> matching items</span>
-          ${filtered.length > pageLimit ? `<button id="btn-load-more-stk" type="button" class="text-indigo-600 font-semibold hover:underline">Show +200 more rows</button>` : ''}
-        </div>
-
-        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-          <table class="w-full text-xs text-left tabular-nums">
-            <thead class="bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase">
-              <tr>
-                <th class="py-2 px-3">Barcode</th>
-                <th class="py-2 px-3">Category</th>
-                <th class="py-2 px-3">Model / Item Name</th>
-                <th class="py-2 px-3 text-right">Stock</th>
-                ${session.role !== 'COUNTER' ? '<th class="py-2 px-3 text-right">Cost (₹)</th>' : ''}
-                <th class="py-2 px-3 text-right">Default (₹)</th>
-                <th class="py-2 px-3 text-right">Super / Micro</th>
-                <th class="py-2 px-3 text-right">Gold / Silver / Retail</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
-              ${visibleRows.map((p) => {
-                const stk = Number(p.actual_stock_qty ?? p.stock_qty ?? 0);
-                const defP = Number(p.price_default ?? p.price_trade_b ?? 0);
-                return `
-                  <tr class="hover:bg-indigo-50/40 dark:hover:bg-slate-800/40">
-                    <td class="py-2 px-3 font-mono text-[11px]">${p.sku_barcode || ''}</td>
-                    <td class="py-2 px-3"><span class="px-2 py-0.5 rounded surface-muted text-[10px] font-semibold">${p.category || 'COMBO'}</span></td>
-                    <td class="py-2 px-3 font-semibold">${p.model_name}</td>
-                    <td class="py-2 px-3 text-right font-bold ${stk > 0 ? 'text-emerald-600' : stk < 0 ? 'text-rose-600' : ''}">${stk}</td>
-                    ${session.role !== 'COUNTER' ? `<td class="py-2 px-3 text-right">₹${Number(p.cost_price || 0).toFixed(2)}</td>` : ''}
-                    <td class="py-2 px-3 text-right font-bold text-indigo-600">₹${defP.toFixed(0)}</td>
-                    <td class="py-2 px-3 text-right">₹${Number(p.price_trade_a || defP).toFixed(0)} / ₹${Number(p.price_trade_b || defP).toFixed(0)}</td>
-                    <td class="py-2 px-3 text-right">₹${Number(p.price_trade_c || defP).toFixed(0)} / ₹${Number(p.price_trade_d || defP).toFixed(0)} / ₹${Number(p.price_retail || defP).toFixed(0)}</td>
-                  </tr>`;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-
-    document.getElementById('stk-search').addEventListener('input', (e) => {
-      searchQuery = e.target.value;
-      pageLimit = 100;
-      renderItemsCatalogTab(targetEl, distinctCategories);
-      const inp = document.getElementById('stk-search');
-      inp.focus();
-      inp.setSelectionRange(inp.value.length, inp.value.length);
-    });
-    document.getElementById('stk-cat-filter').addEventListener('change', (e) => {
-      selectedCategory = e.target.value;
-      pageLimit = 100;
-      renderItemsCatalogTab(targetEl, distinctCategories);
-    });
-    document.getElementById('stk-qty-filter').addEventListener('change', (e) => {
-      stockFilter = e.target.value;
-      pageLimit = 100;
-      renderItemsCatalogTab(targetEl, distinctCategories);
-    });
-    document.getElementById('stk-sort-mode').addEventListener('change', (e) => {
-      sortMode = e.target.value;
-      renderItemsCatalogTab(targetEl, distinctCategories);
-    });
-    document.getElementById('btn-load-more-stk')?.addEventListener('click', () => {
-      pageLimit += 200;
-      renderItemsCatalogTab(targetEl, distinctCategories);
-    });
-  }
-
-  // --- TAB 2: TAB-NAVIGABLE PURCHASE ENTRY GRID WITH EDITABLE MARKUPS & GST TOGGLE ---
-  function renderPurchaseTab(targetEl) {
-    const slabs = getActiveTaxCategories(appSettings);
-    const pct = markupRules.default_pct;
-
-    targetEl.innerHTML = `
-      <div class="surface-card rounded-xl p-4 space-y-4">
-        <!-- EDITABLE MARKUP % BAR -->
-        <div class="surface-muted rounded-xl p-3 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-bold">Editable Tier Markup % (Auto-Calculates Rounded Selling Prices from Cost)</span>
-            <select id="purc-round-rule" class="surface-card rounded-lg px-2 py-1 text-xs font-medium">
-              <option value="SMART_50" ${markupRules.round_off === 'SMART_50' ? 'selected' : ''}>Round: ₹1 (&lt;₹50) / ₹5 (₹50+)</option>
-              <option value="ROUND_1" ${markupRules.round_off === 'ROUND_1' ? 'selected' : ''}>Round: Nearest ₹1</option>
-              <option value="ROUND_5" ${markupRules.round_off === 'ROUND_5' ? 'selected' : ''}>Round: Nearest ₹5</option>
-              <option value="ROUND_10" ${markupRules.round_off === 'ROUND_10' ? 'selected' : ''}>Round: Nearest ₹10</option>
-            </select>
-          </div>
-          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
-            <div><label class="text-[10px] font-semibold">Default %</label><input data-mk="DEFAULT" type="number" value="${pct.DEFAULT}" class="w-full mt-0.5 rounded p-1 text-right font-bold" /></div>
-            <div><label class="text-[10px] font-semibold">Super Dist %</label><input data-mk="TRADE_A" type="number" value="${pct.TRADE_A}" class="w-full mt-0.5 rounded p-1 text-right font-bold" /></div>
-            <div><label class="text-[10px] font-semibold">Micro Dist %</label><input data-mk="TRADE_B" type="number" value="${pct.TRADE_B}" class="w-full mt-0.5 rounded p-1 text-right font-bold" /></div>
-            <div><label class="text-[10px] font-semibold">Gold %</label><input data-mk="TRADE_C" type="number" value="${pct.TRADE_C}" class="w-full mt-0.5 rounded p-1 text-right font-bold" /></div>
-            <div><label class="text-[10px] font-semibold">Silver %</label><input data-mk="TRADE_D" type="number" value="${pct.TRADE_D}" class="w-full mt-0.5 rounded p-1 text-right font-bold" /></div>
-            <div><label class="text-[10px] font-semibold">Retail %</label><input data-mk="RETAIL" type="number" value="${pct.RETAIL}" class="w-full mt-0.5 rounded p-1 text-right font-bold" /></div>
-          </div>
-        </div>
-
-        <!-- SUPPLIER HEADER -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label class="font-semibold">Supplier *</label>
-            <select id="purc-supplier" class="w-full mt-1 surface-muted rounded-lg p-2">
-              <option value="">-- Select Supplier --</option>
-              ${suppliers.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}
-            </select>
-          </div>
-          <div>
-            <label class="font-semibold">Supplier Bill / Invoice No</label>
-            <input id="purc-inv-no" type="text" placeholder="e.g., GST/26-27/1045" class="w-full mt-1 surface-muted rounded-lg p-2" />
-          </div>
-          <div>
-            <label class="font-semibold">Bill Date</label>
-            <input id="purc-date" type="date" value="${new Date().toISOString().slice(0, 10)}" class="w-full mt-1 surface-muted rounded-lg p-2" />
-          </div>
-        </div>
-
-        <!-- EXCEL-LIKE TAB-NAVIGABLE PURCHASE GRID -->
-        <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-          <table id="purc-grid-table" class="w-full text-xs text-left tabular-nums">
-            <thead class="bg-slate-100 dark:bg-slate-900 border-b border-slate-200 text-[10px] uppercase">
-              <tr>
-                <th class="py-2 px-2">Item / Model Name</th>
-                <th class="py-2 px-1 w-14 text-center">Qty</th>
-                <th class="py-2 px-1 w-20 text-right">Cost (Incl)</th>
-                <th class="py-2 px-1 w-22">Tax Mode</th>
-                <th class="py-2 px-1 w-20">Slab %</th>
-                <th class="py-2 px-1 w-20 text-right">Default</th>
-                <th class="py-2 px-1 w-18 text-right">Super</th>
-                <th class="py-2 px-1 w-18 text-right">Micro</th>
-                <th class="py-2 px-1 w-18 text-right">Gold</th>
-                <th class="py-2 px-1 w-18 text-right">Silver</th>
-                <th class="py-2 px-1 w-18 text-right">Retail</th>
-                <th class="py-2 px-1 w-22 text-right">GST Price</th>
-                <th class="py-2 px-1 w-8"></th>
-              </tr>
-            </thead>
-            <tbody id="purc-grid-body" class="divide-y divide-slate-200"></tbody>
-          </table>
-        </div>
-
-        <div class="flex justify-between items-center">
-          <button id="btn-add-purc-row" type="button" class="surface-muted px-3 py-1.5 rounded-lg font-semibold">+ Add Row</button>
-          <button id="btn-save-purchase" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2 rounded-xl">
-            Save Purchase & Sync Catalog Prices
-          </button>
-        </div>
-      </div>
-    `;
-
-    targetEl.querySelectorAll('[data-mk]').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        markupRules.default_pct[inp.dataset.mk] = Number(inp.value || 0);
-      });
-    });
-    document.getElementById('purc-round-rule').addEventListener('change', (e) => {
-      markupRules.round_off = e.target.value;
-    });
-
-    const tbody = document.getElementById('purc-grid-body');
-    function drawRows() {
-      tbody.innerHTML = purchaseRows.map((r, i) => {
-        const isGst = r.tax_mode === 'GST';
-        return `
-          <tr>
-            <td class="p-1.5"><input data-pi="${i}" data-pf="model_name" value="${r.model_name}" placeholder="Model name..." class="w-44 rounded p-1 font-semibold" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="qty" type="number" value="${r.qty}" class="w-14 text-center rounded p-1 font-bold" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="cost_price" type="number" step="0.01" value="${r.cost_price}" placeholder="0" class="w-20 text-right rounded p-1 font-semibold" /></td>
-            <td class="p-1">
-              <select data-pi="${i}" data-pf="tax_mode" class="rounded p-1 font-semibold">
-                <option value="NON_GST" ${!isGst ? 'selected' : ''}>Non-GST</option>
-                <option value="GST" ${isGst ? 'selected' : ''}>GST</option>
-              </select>
-            </td>
-            <td class="p-1">
-              <select data-pi="${i}" data-pf="gst_rate" ${!isGst ? 'disabled tabindex="-1"' : ''} class="rounded p-1">
-                ${slabs.map((s) => `<option value="${s.rate}" ${Number(r.gst_rate) === Number(s.rate) ? 'selected' : ''}>${s.rate}%</option>`).join('')}
-              </select>
-            </td>
-            <td class="p-1"><input data-pi="${i}" data-pf="price_default" type="number" value="${r.price_default}" placeholder="0" class="w-20 text-right rounded p-1 font-bold" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="price_trade_a" type="number" value="${r.price_trade_a}" placeholder="0" class="w-18 text-right rounded p-1" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="price_trade_b" type="number" value="${r.price_trade_b}" placeholder="0" class="w-18 text-right rounded p-1" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="price_trade_c" type="number" value="${r.price_trade_c}" placeholder="0" class="w-18 text-right rounded p-1" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="price_trade_d" type="number" value="${r.price_trade_d}" placeholder="0" class="w-18 text-right rounded p-1" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="price_retail" type="number" value="${r.price_retail}" placeholder="0" class="w-18 text-right rounded p-1" /></td>
-            <td class="p-1"><input data-pi="${i}" data-pf="gst_official_price" type="number" value="${isGst ? r.gst_official_price : ''}" placeholder="${isGst ? 'GST Rate' : '—'}" ${!isGst ? 'disabled tabindex="-1"' : ''} class="w-22 text-right rounded p-1 font-semibold" /></td>
-            <td class="p-1 text-center"><button data-pdel="${i}" type="button" tabindex="-1" class="text-rose-600 font-bold">✕</button></td>
-          </tr>`;
-      }).join('');
-
-      tbody.querySelectorAll('[data-pi]').forEach((el) => {
-        el.addEventListener('change', () => {
-          const i = Number(el.dataset.pi);
-          const f = el.dataset.pf;
-          purchaseRows[i][f] = el.value;
-
-          // Auto-calculate 6 selling prices when cost_price is entered
-          if (f === 'cost_price' && Number(el.value) > 0) {
-            const calc = calculateTierPricesFromCost({
-              costAfterTax: Number(el.value),
-              category: purchaseRows[i].category,
-              markupRules
-            });
-            Object.assign(purchaseRows[i], calc);
-            if (purchaseRows[i].tax_mode === 'GST' && !purchaseRows[i].gst_official_price) {
-              purchaseRows[i].gst_official_price = calc.price_default;
-            }
-            drawRows();
-          } else if (f === 'tax_mode') {
-            if (el.value === 'GST') {
-              purchaseRows[i].gst_official_price = purchaseRows[i].price_default || '';
-            } else {
-              purchaseRows[i].gst_official_price = '';
-            }
-            drawRows();
-          } else if (f === 'price_default' && purchaseRows[i].tax_mode === 'GST') {
-            purchaseRows[i].gst_official_price = el.value;
-            drawRows();
-          }
-        });
-      });
-      tbody.querySelectorAll('[data-pdel]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          purchaseRows.splice(Number(btn.dataset.pdel), 1);
-          if (!purchaseRows.length) purchaseRows.push(createEmptyPurchaseRow());
-          drawRows();
-        });
-      });
+  async function reloadSuppliers() {
+    if (supabase && isConfigured()) {
+      const { data } = await supabase.from('suppliers').select('*').order('supplier_name').limit(1000);
+      suppliers = data || [];
     }
-    drawRows();
+    if (!suppliers.length) {
+      suppliers = [{ id: 1, supplier_name: 'General Market Supplier', market_location: 'Local', current_payable: 0 }];
+    }
+    if (!purHeader.supplier_id && suppliers[0]) {
+      purHeader.supplier_id = String(suppliers[0].id);
+    }
+  }
 
-    attachTabGridNavigation(document.getElementById('purc-grid-table'), {
-      onAddNewRow: () => {
-        purchaseRows.push(createEmptyPurchaseRow());
-        drawRows();
-        const inputs = tbody.querySelectorAll('tr:last-child input');
-        if (inputs[0]) inputs[0].focus();
+  async function reloadPurchases() {
+    if (supabase && isConfigured()) {
+      const { data } = await supabase
+        .from('purchase_invoices')
+        .select('*, suppliers(supplier_name, market_location), purchase_items(*)')
+        .order('created_at', { ascending: false })
+        .limit(80);
+      purchaseBills = data || [];
+    }
+  }
+
+  async function reloadSalesInvoices() {
+    if (supabase && isConfigured()) {
+      const { data } = await supabase
+        .from('invoices')
+        .select('*, customers(shop_name, phone), invoice_items(*)')
+        .order('created_at', { ascending: false })
+        .limit(80);
+      salesInvoices = data || [];
+    }
+  }
+
+  if (resolvedScope === 'purchase') {
+    await Promise.all([reloadSuppliers(), reloadPurchases(), reloadSalesInvoices()]);
+  }
+
+  // --- INLINE + NEW SUPPLIER MODAL ---
+  function openNewSupplierModal(onCreated) {
+    window.vtelOpenModal(
+      'Create New Supplier Account',
+      `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="font-semibold">Supplier / Distributor Name *</label>
+          <input id="ns-name" placeholder="e.g. Arihant Telecom" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Phone Number</label>
+          <input id="ns-phone" placeholder="10-digit mobile" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Market Hub / City</label>
+          <input id="ns-loc" placeholder="e.g. Nagrathpet Bangalore / Mysuru" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">GSTIN (Optional)</label>
+          <input id="ns-gstin" placeholder="29XXXXX..." class="w-full mt-1 p-2 uppercase" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="font-semibold">Opening Payable Balance (₹)</label>
+          <input id="ns-open" type="number" step="0.01" value="0" class="w-full mt-1 p-2" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+        <button id="ns-save-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Create Supplier</button>
+      </div>`
+    );
+
+    document.getElementById('ns-save-btn')?.addEventListener('click', async () => {
+      const supplier_name = document.getElementById('ns-name').value.trim();
+      const phone = document.getElementById('ns-phone').value.trim() || null;
+      const market_location = document.getElementById('ns-loc').value.trim() || 'Local Market';
+      const gstin = document.getElementById('ns-gstin').value.trim().toUpperCase() || null;
+      const opening = parseFloat(document.getElementById('ns-open').value) || 0;
+
+      if (!supplier_name) return alert('Supplier Name is required.');
+
+      let created = { id: Date.now(), supplier_name, phone, market_location, gstin, current_payable: opening };
+      if (supabase && isConfigured()) {
+        const { data, error } = await supabase
+          .from('suppliers')
+          .insert({
+            supplier_name,
+            phone,
+            market_location,
+            gstin,
+            opening_payable: opening,
+            current_payable: opening
+          })
+          .select()
+          .single();
+        if (error) return alert(error.message);
+        created = data;
+        await reloadSuppliers();
+      } else {
+        suppliers.unshift(created);
       }
-    });
 
-    document.getElementById('btn-add-purc-row').addEventListener('click', () => {
-      purchaseRows.push(createEmptyPurchaseRow());
-      drawRows();
-    });
-
-    document.getElementById('btn-save-purchase').addEventListener('click', async () => {
-      const valid = purchaseRows.filter((r) => String(r.model_name || '').trim() && Number(r.qty) > 0);
-      if (!valid.length) return alert('Enter at least one item row with Qty > 0.');
-      try {
-        for (const r of valid) {
-          const isGst = r.tax_mode === 'GST';
-          const defPrice = Number(r.price_default || 0);
-          const gstPrice = isGst ? Number(r.gst_official_price || defPrice) : 0;
-          const taxCat = !isGst ? 'NON_GST' : gstPrice < defPrice ? 'GST_PARTIAL' : 'GST_FULL';
-          const existing = (catalog || []).find((p) => String(p.model_name || '').toLowerCase() === r.model_name.trim().toLowerCase());
-          const nextStk = Number(existing?.actual_stock_qty || 0) + Number(r.qty || 0);
-          const nextStatStk = Number(existing?.statutory_stock_qty || 0) + (isGst ? Number(r.qty || 0) : 0);
-
-          await saveProductItem({
-            id: existing?.id,
-            sku_barcode: existing?.sku_barcode || r.sku_barcode,
-            category: existing?.category || r.category || 'COMBO',
-            model_name: r.model_name.trim(),
-            tax_category: taxCat,
-            gst_official_price: taxCat === 'GST_PARTIAL' ? gstPrice : 0,
-            gst_rate: Number(r.gst_rate || 18),
-            cost_price: Number(r.cost_price || 0),
-            price_default: defPrice,
-            price_trade_a: Number(r.price_trade_a || defPrice),
-            price_trade_b: Number(r.price_trade_b || defPrice),
-            price_trade_c: Number(r.price_trade_c || defPrice),
-            price_trade_d: Number(r.price_trade_d || defPrice),
-            price_retail: Number(r.price_retail || defPrice),
-            actual_stock_qty: nextStk,
-            statutory_stock_qty: nextStatStk
-          });
-        }
-        alert(`Saved ${valid.length} purchase line(s) & updated catalog prices!`);
-        purchaseRows = [createEmptyPurchaseRow()];
-        if (typeof refreshCatalog === 'function') await refreshCatalog();
-        drawRows();
-      } catch (err) {
-        alert(err.message);
-      }
+      window.vtelCloseModal();
+      if (typeof onCreated === 'function') onCreated(created);
     });
   }
 
-  // --- TAB 3: PHYSICAL STOCK AUDIT ---
-  function renderAuditTab(targetEl) {
-    const sample = (catalog || []).slice(0, 50);
-    targetEl.innerHTML = `
-      <div class="surface-card rounded-xl p-4 space-y-3">
-        <div class="flex justify-between items-center">
-          <span class="font-bold">Physical Stock Variance Entry</span>
-          <button id="btn-commit-audit" type="button" class="bg-indigo-600 text-white font-semibold px-4 py-1.5 rounded-lg">Post Audit Adjustments</button>
-        </div>
-        <table class="w-full text-xs text-left tabular-nums">
-          <thead class="bg-slate-100 border-b"><tr><th class="p-2">Model Name</th><th class="p-2 text-right">System Qty</th><th class="p-2 text-right">Physical Count</th></tr></thead>
+  // --- ITEM VIEW / EDIT / DELETE MODALS ---
+  function openItemDetailsModal(p) {
+    const stk = Number(p.actual_stock_qty ?? p.stock_qty ?? 0);
+    window.vtelOpenModal(
+      `SKU Details: ${p.model_name}`,
+      `
+      <div class="grid grid-cols-2 gap-3 section-box">
+        <div><span class="text-slate-500">Barcode / SKU:</span> <strong>${p.sku_barcode || '-'}</strong></div>
+        <div><span class="text-slate-500">Category:</span> <strong>${p.category || 'COMBO'}</strong></div>
+        <div><span class="text-slate-500">Brand / Company:</span> <strong>${p.company || '-'}</strong></div>
+        <div><span class="text-slate-500">Grade / Colour:</span> <strong>${[p.variant_grade, p.colour].filter(Boolean).join(' / ') || '-'}</strong></div>
+        <div><span class="text-slate-500">Shelf Stock:</span> <strong class="${stk <= 0 ? 'text-rose-600' : 'text-emerald-600'}">${stk} pcs</strong></div>
+        <div><span class="text-slate-500">Defective / RTV:</span> <strong>${Number(p.defective_stock_qty || 0)} pcs</strong></div>
+        ${
+          !isCounter
+            ? `<div><span class="text-slate-500">Tax Classification:</span> <strong>${p.tax_category || 'NON_GST'} (${p.gst_rate ?? 18}%)</strong></div>
+               <div><span class="text-slate-500">Purchase Cost:</span> <strong class="text-amber-600">₹${Number(p.cost_price || 0).toFixed(2)}</strong></div>`
+            : ''
+        }
+      </div>
+      <div class="table-shell">
+        <table class="text-xs text-left tabular-nums">
+          <thead><tr><th>Price List Tier</th><th class="text-right">Selling Rate (₹)</th></tr></thead>
           <tbody>
-            ${sample.map((p) => `
-              <tr class="border-b">
-                <td class="p-2 font-semibold">${p.model_name}</td>
-                <td class="p-2 text-right">${Number(p.actual_stock_qty ?? 0)}</td>
-                <td class="p-2 text-right"><input data-aud-id="${p.id}" data-sys="${Number(p.actual_stock_qty ?? 0)}" type="number" placeholder="${Number(p.actual_stock_qty ?? 0)}" class="w-24 text-right rounded p-1" /></td>
-              </tr>`).join('')}
+            <tr><td>Default Price</td><td class="text-right font-bold">₹${Number(p.price_default ?? p.price_trade_b ?? 0).toFixed(2)}</td></tr>
+            <tr><td>Super Distributors (Trade A)</td><td class="text-right">₹${Number(p.price_trade_a || 0).toFixed(2)}</td></tr>
+            <tr><td>Micro Distributors (Trade B)</td><td class="text-right">₹${Number(p.price_trade_b || 0).toFixed(2)}</td></tr>
+            <tr><td>Gold Customers (Trade C)</td><td class="text-right">₹${Number(p.price_trade_c || 0).toFixed(2)}</td></tr>
+            <tr><td>Silver Customers (Trade D)</td><td class="text-right">₹${Number(p.price_trade_d ?? p.price_trade_b ?? 0).toFixed(2)}</td></tr>
+            <tr><td>Retail Customers</td><td class="text-right">₹${Number(p.price_retail || 0).toFixed(2)}</td></tr>
+            ${!isCounter ? `<tr><td>Declared GST Price</td><td class="text-right font-semibold">₹${Number(p.gst_official_price || 0).toFixed(2)}</td></tr>` : ''}
           </tbody>
         </table>
       </div>
-    `;
-    document.getElementById('btn-commit-audit').addEventListener('click', async () => {
-      const entries = [];
-      targetEl.querySelectorAll('[data-aud-id]').forEach((inp) => {
-        if (inp.value !== '') {
-          entries.push({ product_id: Number(inp.dataset.audId), system_qty: Number(inp.dataset.sys), physical_qty: Number(inp.value) });
+      ${
+        canModify
+          ? `<div class="flex justify-end"><button id="iv-open-edit" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Edit Item</button></div>`
+          : ''
+      }`
+    );
+    document.getElementById('iv-open-edit')?.addEventListener('click', () => openItemFormModal(p));
+  }
+
+  function openItemFormModal(existing = null) {
+    if (!canModify) return;
+    const isEdit = Boolean(existing);
+    window.vtelOpenModal(
+      isEdit ? `Edit Item: ${existing.model_name}` : 'Add New Catalog Item',
+      `
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="sm:col-span-2">
+          <label class="font-semibold">Unique Model / Item Name *</label>
+          <input id="fi-name" value="${existing?.model_name || ''}" placeholder="e.g. SAMSUNG A15 OLED COMBO (B)" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Barcode / SKU *</label>
+          <input id="fi-barcode" value="${existing?.sku_barcode || ''}" placeholder="e.g. T09912" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Category *</label>
+          <input id="fi-cat" value="${existing?.category || 'COMBO'}" placeholder="COMBO / BATTERY / FRAME" class="w-full mt-1 p-2 uppercase" />
+        </div>
+        <div>
+          <label class="font-semibold">Brand / Company</label>
+          <input id="fi-comp" value="${existing?.company || ''}" placeholder="SAM / MI / VIVO / OP" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Grade & Colour</label>
+          <div class="flex gap-1 mt-1">
+            <input id="fi-grade" value="${existing?.variant_grade || ''}" placeholder="OG / OLED" class="w-1/2 p-2" />
+            <input id="fi-colour" value="${existing?.colour || ''}" placeholder="(B)/(W)" class="w-1/2 p-2" />
+          </div>
+        </div>
+        <div>
+          <label class="font-semibold">Tax Classification</label>
+          <select id="fi-tax" class="w-full mt-1 p-2">
+            <option value="NON_GST" ${(existing?.tax_category || 'NON_GST') === 'NON_GST' ? 'selected' : ''}>NON_GST</option>
+            <option value="GST_PARTIAL" ${existing?.tax_category === 'GST_PARTIAL' ? 'selected' : ''}>GST_PARTIAL</option>
+            <option value="GST_FULL" ${existing?.tax_category === 'GST_FULL' ? 'selected' : ''}>GST_FULL</option>
+          </select>
+        </div>
+        <div>
+          <label class="font-semibold">Purchase Cost (₹)</label>
+          <input id="fi-cost" type="number" step="0.01" value="${Number(existing?.cost_price || 0)}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Declared GST Price (₹)</label>
+          <input id="fi-gst-price" type="number" step="0.01" value="${Number(existing?.gst_official_price || 0)}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Default Selling Price (₹)</label>
+          <input id="fi-pdef" type="number" step="0.01" value="${Number(existing?.price_default ?? existing?.price_trade_b ?? 0)}" class="w-full mt-1 p-2 font-bold" />
+        </div>
+        <div>
+          <label class="font-semibold">Super Dist (Trade A)</label>
+          <input id="fi-pa" type="number" step="0.01" value="${Number(existing?.price_trade_a || 0)}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Micro Dist (Trade B)</label>
+          <input id="fi-pb" type="number" step="0.01" value="${Number(existing?.price_trade_b || 0)}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Gold (Trade C)</label>
+          <input id="fi-pc" type="number" step="0.01" value="${Number(existing?.price_trade_c || 0)}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Silver (Trade D)</label>
+          <input id="fi-pd" type="number" step="0.01" value="${Number(existing?.price_trade_d ?? existing?.price_trade_b ?? 0)}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Retail Price (₹)</label>
+          <input id="fi-pr" type="number" step="0.01" value="${Number(existing?.price_retail || 0)}" class="w-full mt-1 p-2" />
+        </div>
+        ${
+          !isEdit
+            ? `<div>
+                <label class="font-semibold">Opening Shelf Stock</label>
+                <input id="fi-stk" type="number" value="0" class="w-full mt-1 p-2" />
+              </div>`
+            : ''
         }
-      });
-      if (!entries.length) return alert('Enter at least one physical count.');
-      try {
-        await submitStockAudit(entries);
-        alert('Stock audit posted!');
-        if (typeof refreshCatalog === 'function') await refreshCatalog();
-      } catch (err) {
-        alert(err.message);
+      </div>
+      <div class="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+        <button id="fi-save-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">
+          ${isEdit ? 'Save Item Changes' : 'Create Item'}
+        </button>
+      </div>`
+    );
+
+    document.getElementById('fi-save-btn')?.addEventListener('click', async () => {
+      const model_name = document.getElementById('fi-name').value.trim();
+      const sku_barcode = document.getElementById('fi-barcode').value.trim();
+      const category = document.getElementById('fi-cat').value.trim().toUpperCase() || 'COMBO';
+      if (!model_name || !sku_barcode) return alert('Model Name and Barcode are required.');
+
+      const pDef = parseFloat(document.getElementById('fi-pdef').value) || 0;
+      const payload = {
+        model_name,
+        sku_barcode,
+        category,
+        company: document.getElementById('fi-comp').value.trim(),
+        variant_grade: document.getElementById('fi-grade').value.trim(),
+        colour: document.getElementById('fi-colour').value.trim(),
+        tax_category: document.getElementById('fi-tax').value,
+        cost_price: parseFloat(document.getElementById('fi-cost').value) || 0,
+        gst_official_price: parseFloat(document.getElementById('fi-gst-price').value) || 0,
+        price_default: pDef,
+        price_trade_a: parseFloat(document.getElementById('fi-pa').value) || pDef,
+        price_trade_b: parseFloat(document.getElementById('fi-pb').value) || pDef,
+        price_trade_c: parseFloat(document.getElementById('fi-pc').value) || pDef,
+        price_trade_d: parseFloat(document.getElementById('fi-pd').value) || pDef,
+        price_retail: parseFloat(document.getElementById('fi-pr').value) || pDef
+      };
+
+      if (!isEdit) {
+        payload.actual_stock_qty = parseInt(document.getElementById('fi-stk')?.value || '0', 10) || 0;
+        payload.is_active = true;
       }
+
+      if (supabase && isConfigured()) {
+        const res = isEdit
+          ? await supabase.from('products').update(payload).eq('id', existing.id)
+          : await supabase.from('products').insert(payload);
+        if (res.error) return alert(res.error.message);
+      }
+
+      window.vtelCloseModal();
+      if (typeof refreshCatalog === 'function') await refreshCatalog();
+      render();
     });
   }
 
-  renderMain();
+  async function deleteOrArchiveProduct(p) {
+    if (!canModify) return;
+    if (!confirm(`Delete item "${p.model_name}" (${p.sku_barcode})?`)) return;
+    if (supabase && isConfigured()) {
+      const { error } = await supabase.from('products').delete().eq('id', p.id);
+      if (error) {
+        // Fallback to soft-archive if referenced by past invoices/purchases
+        const arch = await supabase.from('products').update({ is_active: false }).eq('id', p.id);
+        if (arch.error) return alert(arch.error.message);
+        alert(`"${p.model_name}" has past transaction history, so it was safely archived (hidden from billing).`);
+      }
+    }
+    if (typeof refreshCatalog === 'function') await refreshCatalog();
+    render();
+  }
+
+  // --- PURCHASE VIEW / EDIT / VOID MODALS ---
+  function openPurchaseDetailsModal(bill) {
+    const lines = bill.purchase_items || [];
+    const charges = bill.additional_charges || {};
+    window.vtelOpenModal(
+      `Purchase Bill: ${bill.supplier_invoice_no || `PUR-${bill.id}`}`,
+      `
+      <div class="grid grid-cols-2 gap-3 section-box">
+        <div><span class="text-slate-500">Supplier:</span> <strong>${bill.suppliers?.supplier_name || '-'}</strong></div>
+        <div><span class="text-slate-500">Date:</span> <strong>${String(bill.bill_date || bill.created_at || '').slice(0, 10)}</strong></div>
+        <div><span class="text-slate-500">Freight / Packing / Hamali:</span> <strong>₹${Number(charges.freight || 0)} / ₹${Number(charges.packing || 0)} / ₹${Number(charges.hamali || 0)}</strong></div>
+        <div><span class="text-slate-500">Total Bill Amount:</span> <strong class="text-indigo-600">₹${Number(bill.total_amount || 0).toFixed(2)}</strong></div>
+        ${bill.last_edit_reason ? `<div class="col-span-2 text-amber-700 dark:text-amber-300"><strong>Last Audit Note:</strong> ${bill.last_edit_reason}</div>` : ''}
+      </div>
+      <div class="table-shell">
+        <table class="text-xs text-left tabular-nums">
+          <thead><tr><th>Item</th><th class="text-center">Qty</th><th class="text-right">Rate (₹)</th><th class="text-right">Subtotal</th></tr></thead>
+          <tbody>
+            ${lines
+              .map(
+                (l) => `<tr>
+                  <td>${l.product_name || `SKU #${l.product_id}`}</td>
+                  <td class="text-center">${l.qty}</td>
+                  <td class="text-right">₹${Number(l.purchase_rate || 0).toFixed(2)}</td>
+                  <td class="text-right font-bold">₹${Number(l.subtotal || l.qty * l.purchase_rate || 0).toFixed(2)}</td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>`
+    );
+  }
+
+  function openPurchaseEditModal(bill) {
+    const billDate = String(bill.bill_date || bill.created_at || '').slice(0, 10);
+    if (appSettings.gst_filing_lock_date && billDate <= appSettings.gst_filing_lock_date) {
+      alert(`Period Locked: Purchases on or before ${appSettings.gst_filing_lock_date} cannot be edited.`);
+      return;
+    }
+    window.vtelOpenModal(
+      `Edit Purchase Header: ${bill.supplier_invoice_no || `PUR-${bill.id}`}`,
+      `
+      <div class="space-y-3">
+        <div>
+          <label class="font-semibold">Supplier Bill / Reference No</label>
+          <input id="ep-ref" value="${bill.supplier_invoice_no || ''}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Bill Date</label>
+          <input id="ep-date" type="date" value="${billDate}" class="w-full mt-1 p-2" />
+        </div>
+        <div>
+          <label class="font-semibold">Mandatory Edit Reason (Audit Trail) *</label>
+          <input id="ep-reason" placeholder="e.g., Corrected supplier challan number" class="w-full mt-1 p-2" />
+        </div>
+        <button id="ep-save-btn" type="button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-lg">Save Purchase Changes</button>
+      </div>`
+    );
+
+    document.getElementById('ep-save-btn')?.addEventListener('click', async () => {
+      const reason = document.getElementById('ep-reason').value.trim();
+      if (!reason) return alert('Mandatory edit reason is required.');
+      if (supabase && isConfigured()) {
+        const { error } = await supabase
+          .from('purchase_invoices')
+          .update({
+            supplier_invoice_no: document.getElementById('ep-ref').value.trim(),
+            bill_date: document.getElementById('ep-date').value,
+            revision_no: Number(bill.revision_no || 0) + 1,
+            last_edited_at: new Date().toISOString(),
+            last_edit_reason: reason
+          })
+          .eq('id', bill.id);
+        if (error) return alert(error.message);
+      }
+      window.vtelCloseModal();
+      await reloadPurchases();
+      render();
+    });
+  }
+
+  async function voidPurchaseBill(bill) {
+    const billDate = String(bill.bill_date || bill.created_at || '').slice(0, 10);
+    if (appSettings.gst_filing_lock_date && billDate <= appSettings.gst_filing_lock_date) {
+      alert(`Period Locked: Purchases on or before ${appSettings.gst_filing_lock_date} cannot be voided.`);
+      return;
+    }
+    const reason = prompt(`Void / Delete Purchase ${bill.supplier_invoice_no || bill.id} and reverse stock & supplier payable? Enter mandatory reason:`);
+    if (!reason || !reason.trim()) return;
+
+    if (supabase && isConfigured()) {
+      for (const line of bill.purchase_items || []) {
+        const prod = catalog.find((p) => Number(p.id) === Number(line.product_id));
+        if (prod) {
+          const nextStk = Number(prod.actual_stock_qty ?? prod.stock_qty ?? 0) - Number(line.qty || 0);
+          await supabase.from('products').update({ actual_stock_qty: nextStk }).eq('id', prod.id);
+        }
+      }
+      const sup = suppliers.find((s) => Number(s.id) === Number(bill.supplier_id));
+      if (sup) {
+        const nextPayable = Number(sup.current_payable || 0) - Number(bill.total_amount || 0);
+        await supabase.from('suppliers').update({ current_payable: nextPayable }).eq('id', sup.id);
+      }
+      await supabase
+        .from('purchase_invoices')
+        .update({
+          total_amount: 0,
+          last_edited_at: new Date().toISOString(),
+          last_edit_reason: `VOIDED: ${reason.trim()}`
+        })
+        .eq('id', bill.id);
+    }
+
+    if (typeof refreshCatalog === 'function') await refreshCatalog();
+    await Promise.all([reloadSuppliers(), reloadPurchases()]);
+    render();
+  }
+
+  // --- SALES INVOICE VIEW / CONTROLLED EDIT / VOID MODALS ---
+  function openSalesInvoiceViewModal(inv) {
+    const lines = inv.invoice_items || [];
+    window.vtelOpenModal(
+      `Sales Memo / Invoice: ${inv.invoice_no}`,
+      `
+      <div class="grid grid-cols-2 gap-3 section-box">
+        <div><span class="text-slate-500">Customer:</span> <strong>${inv.customers?.shop_name || 'Walk-in'}</strong></div>
+        <div><span class="text-slate-500">Date:</span> <strong>${String(inv.created_at || '').slice(0, 16).replace('T', ' ')}</strong></div>
+        <div><span class="text-slate-500">Net Payable:</span> <strong>₹${Number(inv.net_payable || 0).toFixed(2)}</strong></div>
+        <div><span class="text-slate-500">Paid Amount:</span> <strong>₹${Number(inv.paid_amount || 0).toFixed(2)}</strong></div>
+        ${inv.last_edit_reason ? `<div class="col-span-2 text-amber-700 dark:text-amber-300"><strong>Revision ${inv.revision_no}:</strong> ${inv.last_edit_reason}</div>` : ''}
+      </div>
+      <div class="table-shell">
+        <table class="text-xs text-left tabular-nums">
+          <thead><tr><th>Item</th><th class="text-center">Qty</th><th class="text-right">Rate (₹)</th><th class="text-right">Subtotal</th></tr></thead>
+          <tbody>
+            ${lines
+              .map(
+                (l) => `<tr>
+                  <td>${l.product_name}</td>
+                  <td class="text-center">${l.qty}</td>
+                  <td class="text-right">₹${Number(l.unit_price || 0).toFixed(2)}</td>
+                  <td class="text-right font-bold">₹${Number(l.subtotal || 0).toFixed(2)}</td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="siv-print-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Reprint 80mm Memo</button>
+      </div>`
+    );
+    document.getElementById('siv-print-btn')?.addEventListener('click', () => {
+      triggerPrintHtml(
+        buildCounterMemoHtml(
+          {
+            memoNo: inv.invoice_no,
+            dateStr: String(inv.created_at || '').slice(0, 10),
+            customerName: inv.customers?.shop_name || 'Walk-in',
+            customerPhone: inv.customers?.phone || '',
+            lines: lines.map((l) => ({
+              name: l.product_name,
+              qty: l.qty,
+              unit_price: Number(l.unit_price || 0),
+              netLine: Number(l.subtotal || 0)
+            })),
+            rawSubtotal: Number(inv.gross_amount || 0),
+            totalSavings: Number(inv.discount || 0),
+            netPayable: Number(inv.net_payable || 0),
+            paidAmount: Number(inv.paid_amount || 0)
+          },
+          appSettings
+        )
+      );
+    });
+  }
+
+  function openSalesInvoiceEditModal(inv) {
+    const invDate = String(inv.created_at || '').slice(0, 10);
+    if (appSettings.gst_filing_lock_date && invDate <= appSettings.gst_filing_lock_date) {
+      alert(`Period Locked: Invoices on or before ${appSettings.gst_filing_lock_date} cannot be edited.`);
+      return;
+    }
+
+    const draftLines = (inv.invoice_items || []).map((l) => ({
+      product_id: l.product_id,
+      name: l.product_name,
+      qty: Number(l.qty || 1),
+      actual_price: Number(l.unit_price || 0)
+    }));
+
+    const drawEditModal = () => {
+      window.vtelOpenModal(
+        `Controlled Invoice Edit: ${inv.invoice_no} (Rev ${inv.revision_no || 0})`,
+        `
+        <div class="table-shell">
+          <table class="text-xs text-left tabular-nums">
+            <thead><tr><th>Item</th><th class="text-center w-20">Qty</th><th class="text-right w-24">Rate (₹)</th><th class="text-right">Action</th></tr></thead>
+            <tbody>
+              ${draftLines
+                .map(
+                  (l, idx) => `
+                  <tr>
+                    <td class="font-medium">${l.name}</td>
+                    <td class="text-center"><input data-idx="${idx}" type="number" value="${l.qty}" class="ei-qty w-16 text-center p-1" /></td>
+                    <td class="text-right"><input data-idx="${idx}" type="number" step="0.01" value="${l.actual_price}" class="ei-rate w-20 text-right p-1" /></td>
+                    <td class="text-right"><button data-idx="${idx}" type="button" class="ei-del surface-muted px-2 py-1 rounded text-rose-700 font-semibold">Delete</button></td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="grid grid-cols-2 gap-3 section-box">
+          <div>
+            <label class="font-semibold">Invoice Discount (₹)</label>
+            <input id="ei-disc" type="number" step="0.01" value="${Number(inv.discount || 0)}" class="w-full mt-1 p-2" />
+          </div>
+          <div>
+            <label class="font-semibold">Paid Amount (₹)</label>
+            <input id="ei-paid" type="number" step="0.01" value="${Number(inv.paid_amount || 0)}" class="w-full mt-1 p-2" />
+          </div>
+          <div class="col-span-2">
+            <label class="font-semibold">Mandatory Edit Reason (Audit Log) *</label>
+            <input id="ei-reason" placeholder="e.g., Customer returned 1 combo / rate corrected" class="w-full mt-1 p-2" />
+          </div>
+        </div>
+        <button id="ei-commit-btn" type="button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg">
+          Commit Revision & Adjust Stock/Khata
+        </button>`
+      );
+
+      document.querySelectorAll('.ei-qty').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          draftLines[Number(inp.dataset.idx)].qty = parseInt(inp.value, 10) || 0;
+        })
+      );
+      document.querySelectorAll('.ei-rate').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          draftLines[Number(inp.dataset.idx)].actual_price = parseFloat(inp.value) || 0;
+        })
+      );
+      document.querySelectorAll('.ei-del').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          draftLines.splice(Number(btn.dataset.idx), 1);
+          drawEditModal();
+        })
+      );
+
+      document.getElementById('ei-commit-btn')?.addEventListener('click', async () => {
+        const reason = document.getElementById('ei-reason').value.trim();
+        if (!reason) return alert('Mandatory edit reason is required.');
+        if (supabase && isConfigured()) {
+          const { error } = await supabase.rpc('edit_saved_invoice', {
+            p_invoice_id: inv.id,
+            p_new_items: draftLines.filter((x) => x.qty !== 0),
+            p_new_discount: parseFloat(document.getElementById('ei-disc').value) || 0,
+            p_new_paid_amount: parseFloat(document.getElementById('ei-paid').value) || 0,
+            p_edit_reason: reason,
+            p_edited_by_role: session.role
+          });
+          if (error) return alert(error.message);
+        }
+        window.vtelCloseModal();
+        if (typeof refreshCatalog === 'function') await refreshCatalog();
+        await reloadSalesInvoices();
+        render();
+      });
+    };
+
+    drawEditModal();
+  }
+
+  async function voidSalesInvoice(inv) {
+    const reason = prompt(`Void / Delete Sales Invoice ${inv.invoice_no} and restore stock & Khata? Enter mandatory reason:`);
+    if (!reason || !reason.trim()) return;
+    if (supabase && isConfigured()) {
+      const { error } = await supabase.rpc('edit_saved_invoice', {
+        p_invoice_id: inv.id,
+        p_new_items: [],
+        p_new_discount: 0,
+        p_new_paid_amount: 0,
+        p_edit_reason: `VOIDED: ${reason.trim()}`,
+        p_edited_by_role: session.role
+      });
+      if (error) return alert(error.message);
+    }
+    if (typeof refreshCatalog === 'function') await refreshCatalog();
+    await reloadSalesInvoices();
+    render();
+  }
+
+  // --- MAIN WORKSPACE RENDER ---
+  function render() {
+    ws.innerHTML = `
+      <div class="surface-card rounded-xl p-5 space-y-4">
+        <!-- SUB-TAB BAR (STRICTLY SCOPED TO STOCK OR PURCHASE) -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-700">
+          <div class="flex flex-wrap gap-1.5">
+            ${allowedTabs
+              .map(
+                (t) => `
+              <button data-tab="${t.id}" type="button" class="sp-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                activeTab === t.id
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                  : 'surface-muted hover:border-indigo-400'
+              }">${t.label}</button>`
+              )
+              .join('')}
+          </div>
+          <span class="text-[11px] font-semibold px-2.5 py-1 rounded surface-muted">
+            ${resolvedScope === 'stock' ? `Catalog: ${catalog.length} Active SKUs` : `Suppliers: ${suppliers.length} • Bills: ${purchaseBills.length}`}
+          </span>
+        </div>
+
+        <div id="sp-tab-body" class="space-y-4 text-xs"></div>
+      </div>`;
+
+    ws.querySelectorAll('.sp-tab').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        activeTab = btn.dataset.tab;
+        render();
+      })
+    );
+
+    const body = document.getElementById('sp-tab-body');
+
+    // TAB 1: ITEM & PRICE MASTER (CATEGORY-GROUPED + VIEW/EDIT/DELETE)
+    if (activeTab === 'items') {
+      const tokens = itemQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const searched = catalog.filter((p) => {
+        if (!tokens.length) return true;
+        const hay = `${p.sku_barcode} ${p.model_name} ${p.company} ${p.category} ${p.variant_grade} ${p.colour}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      });
+      const grouped = groupByCategory(searched.slice(0, 120));
+      const visibleGroups =
+        itemCatFilter === 'ALL' ? grouped : grouped.filter((g) => g.category === itemCatFilter);
+
+      body.innerHTML = `
+        <div class="section-box flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+            <input id="item-master-search" value="${itemQuery}" placeholder="Search model, barcode, brand, or grade..." class="px-3 py-1.5 text-xs flex-1 min-w-[220px]" />
+            <select id="item-cat-select" class="px-2.5 py-1.5 text-xs font-semibold">
+              <option value="ALL">All Categories (${searched.length})</option>
+              ${grouped.map((g) => `<option value="${g.category}" ${itemCatFilter === g.category ? 'selected' : ''}>${g.category} (${g.rows.length})</option>`).join('')}
+            </select>
+          </div>
+          ${canModify ? `<button id="btn-new-item" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-1.5 rounded-lg">+ New Item</button>` : ''}
+        </div>
+
+        <div class="space-y-4">
+          ${
+            visibleGroups.length === 0
+              ? `<div class="section-box text-center text-slate-500 py-8">No items match your filter.</div>`
+              : visibleGroups
+                  .map(
+                    (g) => `
+                  <div class="table-shell overflow-x-auto">
+                    <div class="px-3.5 py-2 bg-indigo-50/90 dark:bg-indigo-950/60 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                      <span class="font-bold text-indigo-700 dark:text-indigo-300">${g.category}</span>
+                      <span class="text-[11px] font-semibold text-slate-500">${g.rows.length} item(s)</span>
+                    </div>
+                    <table class="text-xs text-left tabular-nums">
+                      <thead>
+                        <tr>
+                          <th>Barcode</th>
+                          <th>Model / Variant</th>
+                          <th>Brand</th>
+                          <th class="text-center">Shelf Stk</th>
+                          ${!isCounter ? '<th class="text-right">Cost</th><th>Tax</th>' : ''}
+                          <th class="text-right">Default</th>
+                          <th class="text-right">Trade B</th>
+                          <th class="text-right">Retail</th>
+                          <th class="text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${g.rows
+                          .map((p) => {
+                            const stk = Number(p.actual_stock_qty ?? p.stock_qty ?? 0);
+                            return `
+                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                              <td class="font-mono text-[11px]">${p.sku_barcode || '-'}</td>
+                              <td class="font-semibold">${p.model_name}</td>
+                              <td>${p.company || '-'}</td>
+                              <td class="text-center font-bold ${stk <= 0 ? 'text-rose-600' : 'text-emerald-600'}">${stk}</td>
+                              ${
+                                !isCounter
+                                  ? `<td class="text-right">₹${Number(p.cost_price || 0).toFixed(2)}</td>
+                                     <td><span class="px-1.5 py-0.5 rounded surface-muted text-[10px]">${p.tax_category || 'NON_GST'}</span></td>`
+                                  : ''
+                              }
+                              <td class="text-right font-bold">₹${Number(p.price_default ?? p.price_trade_b ?? 0).toFixed(2)}</td>
+                              <td class="text-right">₹${Number(p.price_trade_b || 0).toFixed(2)}</td>
+                              <td class="text-right">₹${Number(p.price_retail || 0).toFixed(2)}</td>
+                              <td class="text-right whitespace-nowrap space-x-1">
+                                <button data-id="${p.id}" type="button" class="it-view surface-muted px-2 py-1 rounded font-semibold hover:border-indigo-400">View</button>
+                                ${
+                                  canModify
+                                    ? `<button data-id="${p.id}" type="button" class="it-edit surface-muted px-2 py-1 rounded font-semibold text-amber-700 dark:text-amber-300 hover:border-amber-400">Edit</button>
+                                       <button data-id="${p.id}" type="button" class="it-del surface-muted px-2 py-1 rounded font-semibold text-rose-700 dark:text-rose-300 hover:border-rose-400">Delete</button>`
+                                    : ''
+                                }
+                              </td>
+                            </tr>`;
+                          })
+                          .join('')}
+                      </tbody>
+                    </table>
+                  </div>`
+                  )
+                  .join('')
+          }
+        </div>`;
+
+      document.getElementById('item-master-search')?.addEventListener('input', (e) => {
+        itemQuery = e.target.value;
+        itemCatFilter = 'ALL';
+        render();
+        const inp = document.getElementById('item-master-search');
+        inp?.focus();
+        inp?.setSelectionRange(inp.value.length, inp.value.length);
+      });
+      document.getElementById('item-cat-select')?.addEventListener('change', (e) => {
+        itemCatFilter = e.target.value;
+        render();
+      });
+      document.getElementById('btn-new-item')?.addEventListener('click', () => openItemFormModal(null));
+      body.querySelectorAll('.it-view').forEach((b) =>
+        b.addEventListener('click', () => {
+          const p = catalog.find((x) => String(x.id) === String(b.dataset.id));
+          if (p) openItemDetailsModal(p);
+        })
+      );
+      body.querySelectorAll('.it-edit').forEach((b) =>
+        b.addEventListener('click', () => {
+          const p = catalog.find((x) => String(x.id) === String(b.dataset.id));
+          if (p) openItemFormModal(p);
+        })
+      );
+      body.querySelectorAll('.it-del').forEach((b) =>
+        b.addEventListener('click', () => {
+          const p = catalog.find((x) => String(x.id) === String(b.dataset.id));
+          if (p) deleteOrArchiveProduct(p);
+        })
+      );
+    }
+
+    // TAB 2: P&L STOCK AUDIT (PHYSICAL VS SYSTEM)
+    else if (activeTab === 'audit') {
+      const preview = computeStockAuditPreview(auditEntries);
+      body.innerHTML = `
+        <div class="section-box flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 flex-1">
+            <input id="audit-add-search" list="audit-prod-list" placeholder="Search item to add to physical audit sheet..." class="px-3 py-1.5 text-xs flex-1 min-w-[240px]" />
+            <datalist id="audit-prod-list">
+              ${catalog.slice(0, 600).map((p) => `<option value="${p.model_name} [${p.sku_barcode}]"></option>`).join('')}
+            </datalist>
+            <button id="btn-audit-add" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3 py-1.5 rounded-lg">+ Add Row</button>
+          </div>
+          <input id="audit-notes-inp" value="${auditNotes}" placeholder="Audit batch note..." class="px-3 py-1.5 text-xs w-64" />
+        </div>
+
+        ${
+          !isCounter
+            ? `<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+                <div class="kpi-box border-l-rose-500">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Shortage Loss (P&L Exp)</div>
+                  <div class="text-sm font-bold text-rose-600 mt-0.5">₹${Number(preview.totalShortageLoss || 0).toFixed(2)}</div>
+                </div>
+                <div class="kpi-box border-l-emerald-500">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Surplus Gain (P&L Inc)</div>
+                  <div class="text-sm font-bold text-emerald-600 mt-0.5">₹${Number(preview.totalSurplusGain || 0).toFixed(2)}</div>
+                </div>
+                <div class="kpi-box">
+                  <div class="text-[10px] font-bold uppercase text-slate-500">Net P&L Impact</div>
+                  <div class="text-sm font-bold mt-0.5">₹${Number(preview.netPnlImpact || 0).toFixed(2)}</div>
+                </div>
+              </div>`
+            : ''
+        }
+
+        <div class="table-shell overflow-x-auto">
+          <table class="text-xs text-left tabular-nums">
+            <thead>
+              <tr>
+                <th>Barcode</th>
+                <th>Model Name</th>
+                <th class="text-center">System Qty</th>
+                <th class="text-center w-28">Physical Count</th>
+                <th class="text-center">Variance</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                auditEntries.length === 0
+                  ? `<tr><td colspan="6" class="py-8 text-center text-slate-500">Search and add items above to verify physical shelf counts.</td></tr>`
+                  : auditEntries
+                      .map((row, idx) => {
+                        const diff = Number(row.physical_qty) - Number(row.actual_stock_qty);
+                        return `
+                        <tr>
+                          <td>${row.sku_barcode || '-'}</td>
+                          <td class="font-semibold">${row.model_name}</td>
+                          <td class="text-center">${row.actual_stock_qty}</td>
+                          <td class="text-center"><input data-idx="${idx}" type="number" value="${row.physical_qty}" class="aud-phys w-20 text-center p-1 font-bold" /></td>
+                          <td class="text-center font-bold ${diff < 0 ? 'text-rose-600' : diff > 0 ? 'text-emerald-600' : ''}">${diff > 0 ? '+' + diff : diff}</td>
+                          <td class="text-right space-x-1">
+                            <button data-id="${row.product_id}" type="button" class="aud-view surface-muted px-2 py-1 rounded font-semibold">View</button>
+                            <button data-idx="${idx}" type="button" class="aud-del surface-muted px-2 py-1 rounded font-semibold text-rose-700">Delete</button>
+                          </td>
+                        </tr>`;
+                      })
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+
+        ${
+          canModify && auditEntries.length > 0
+            ? `<div class="flex justify-end">
+                <button id="btn-post-audit" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 rounded-lg">
+                  Post Stock Audit & Update P&L
+                </button>
+              </div>`
+            : ''
+        }`;
+
+      document.getElementById('audit-notes-inp')?.addEventListener('input', (e) => {
+        auditNotes = e.target.value;
+      });
+      document.getElementById('btn-audit-add')?.addEventListener('click', () => {
+        const val = document.getElementById('audit-add-search').value.trim().toLowerCase();
+        const found = catalog.find(
+          (p) => `${p.model_name} [${p.sku_barcode}]`.toLowerCase() === val || p.sku_barcode?.toLowerCase() === val || p.model_name?.toLowerCase() === val
+        );
+        if (!found) return alert('Select a valid item from the list.');
+        if (!auditEntries.some((x) => x.product_id === found.id)) {
+          const stk = Number(found.actual_stock_qty ?? found.stock_qty ?? 0);
+          auditEntries.push({
+            product_id: found.id,
+            model_name: found.model_name,
+            sku_barcode: found.sku_barcode,
+            actual_stock_qty: stk,
+            physical_qty: stk,
+            cost_price: Number(found.cost_price || 0)
+          });
+        }
+        render();
+      });
+
+      body.querySelectorAll('.aud-phys').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          auditEntries[Number(inp.dataset.idx)].physical_qty = parseInt(inp.value, 10) || 0;
+          render();
+        })
+      );
+      body.querySelectorAll('.aud-view').forEach((b) =>
+        b.addEventListener('click', () => {
+          const p = catalog.find((x) => String(x.id) === String(b.dataset.id));
+          if (p) openItemDetailsModal(p);
+        })
+      );
+      body.querySelectorAll('.aud-del').forEach((b) =>
+        b.addEventListener('click', () => {
+          auditEntries.splice(Number(b.dataset.idx), 1);
+          render();
+        })
+      );
+      document.getElementById('btn-post-audit')?.addEventListener('click', async () => {
+        if (supabase && isConfigured()) {
+          const { error } = await supabase.rpc('process_stock_audit', {
+            p_entries: auditEntries.map((x) => ({ product_id: x.product_id, physical_qty: x.physical_qty })),
+            p_notes: auditNotes
+          });
+          if (error) return alert(error.message);
+        }
+        alert('Stock audit posted and P&L variance recorded!');
+        auditEntries = [];
+        if (typeof refreshCatalog === 'function') await refreshCatalog();
+        render();
+      });
+    }
+
+    // TAB 3: PURCHASES (NEW BILL ENTRY + SAVED PURCHASES REGISTER WITH VIEW/EDIT/DELETE)
+    else if (activeTab === 'purchase') {
+      const landed = calculatePurchaseLandedSummary(
+        purLines,
+        {
+          freight: Number(purHeader.freight || 0),
+          packing: Number(purHeader.packing || 0),
+          hamali: Number(purHeader.hamali || 0),
+          round_off: Number(purHeader.round_off || 0)
+        },
+        purHeader.charge_mode
+      );
+
+      const filteredBills = purchaseBills.filter((b) => {
+        if (!purchaseSearch) return true;
+        const hay = `${b.supplier_invoice_no || ''} ${b.suppliers?.supplier_name || ''} ${b.last_edit_reason || ''}`.toLowerCase();
+        return hay.includes(purchaseSearch.toLowerCase());
+      });
+
+      body.innerHTML = `
+        <!-- NEW PURCHASE ENTRY BOX -->
+        <div class="section-box space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
+            <div>
+              <h3 class="font-bold text-sm text-indigo-600 dark:text-indigo-400">New Supplier Purchase Entry</h3>
+              <p class="text-[11px] text-slate-500">Auto-tags GST_FULL vs GST_PARTIAL and syncs master cost & selling prices on save.</p>
+            </div>
+            <button id="btn-pur-new-sup" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3 py-1.5 rounded-lg text-xs">+ New Supplier</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="font-semibold">Supplier *</label>
+              <select id="pur-sup-sel" class="w-full mt-1 p-2 font-semibold">
+                ${suppliers
+                  .map(
+                    (s) =>
+                      `<option value="${s.id}" ${String(s.id) === String(purHeader.supplier_id) ? 'selected' : ''}>${s.supplier_name} (${s.market_location || 'Local'}) — Due: ₹${Number(s.current_payable || 0).toFixed(0)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+            <div>
+              <label class="font-semibold">Supplier Bill / Challan No</label>
+              <input id="pur-bill-no" value="${purHeader.supplier_invoice_no}" placeholder="e.g. INV-4412" class="w-full mt-1 p-2" />
+            </div>
+            <div>
+              <label class="font-semibold">Bill Date</label>
+              <input id="pur-bill-date" type="date" value="${purHeader.bill_date}" class="w-full mt-1 p-2" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="pur-item-search" list="pur-prod-datalist" placeholder="Search item by model or barcode to add to purchase bill..." class="flex-1 min-w-[240px] px-3 py-2 text-xs" />
+            <datalist id="pur-prod-datalist">
+              ${catalog.slice(0, 800).map((p) => `<option value="${p.model_name} [${p.sku_barcode}]"></option>`).join('')}
+            </datalist>
+            <button id="btn-pur-add-line" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-2 rounded-lg">+ Add Item</button>
+          </div>
+
+          <div class="table-shell overflow-x-auto">
+            <table class="text-xs text-left tabular-nums">
+              <thead>
+                <tr>
+                  <th>Model / SKU</th>
+                  <th class="text-center w-16">Qty</th>
+                  <th class="text-right w-24">Cost (₹)</th>
+                  <th class="w-24">Tax Mode</th>
+                  <th class="text-right w-24">Default ₹</th>
+                  <th class="text-right w-24">GST Price ₹</th>
+                  <th class="text-right">Landed Cost</th>
+                  <th class="text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  purLines.length === 0
+                    ? `<tr><td colspan="8" class="py-5 text-center text-slate-500">Add purchased items above to build the supplier bill.</td></tr>`
+                    : purLines
+                        .map((l, idx) => {
+                          const landedUnit = landed.items?.[idx]?.landed_unit_cost ?? l.purchase_rate;
+                          const isGst = l.tax_mode === 'GST';
+                          return `
+                          <tr>
+                            <td class="font-semibold">${l.model_name}<div class="text-[10px] text-slate-500">${l.sku_barcode}</div></td>
+                            <td class="text-center"><input data-idx="${idx}" type="number" value="${l.qty}" class="pl-qty w-14 text-center p-1 font-bold" /></td>
+                            <td class="text-right"><input data-idx="${idx}" type="number" step="0.01" value="${l.purchase_rate}" class="pl-cost w-20 text-right p-1" /></td>
+                            <td>
+                              <select data-idx="${idx}" class="pl-tax p-1 text-[11px] font-semibold">
+                                <option value="NON_GST" ${!isGst ? 'selected' : ''}>Non-GST</option>
+                                <option value="GST" ${isGst ? 'selected' : ''}>GST</option>
+                              </select>
+                            </td>
+                            <td class="text-right"><input data-idx="${idx}" type="number" step="0.01" value="${l.price_default}" class="pl-def w-20 text-right p-1" /></td>
+                            <td class="text-right">
+                              <input data-idx="${idx}" type="number" step="0.01" value="${isGst ? l.gst_price : ''}" ${!isGst ? 'disabled placeholder="—"' : ''} class="pl-gst w-20 text-right p-1 disabled:opacity-40" />
+                            </td>
+                            <td class="text-right font-bold text-indigo-600 dark:text-indigo-400">₹${Number(landedUnit).toFixed(2)}</td>
+                            <td class="text-right"><button data-idx="${idx}" type="button" class="pl-del surface-muted px-2 py-1 rounded text-rose-700 font-semibold">Delete</button></td>
+                          </tr>`;
+                        })
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end">
+            <div><label class="font-semibold">Freight (₹)</label><input id="pur-freight" type="number" step="0.01" value="${purHeader.freight}" class="w-full mt-1 p-1.5" /></div>
+            <div><label class="font-semibold">Packing (₹)</label><input id="pur-packing" type="number" step="0.01" value="${purHeader.packing}" class="w-full mt-1 p-1.5" /></div>
+            <div><label class="font-semibold">Hamali (₹)</label><input id="pur-hamali" type="number" step="0.01" value="${purHeader.hamali}" class="w-full mt-1 p-1.5" /></div>
+            <div>
+              <label class="font-semibold">Charges Handling</label>
+              <select id="pur-chg-mode" class="w-full mt-1 p-1.5">
+                <option value="APPORTION_TO_COST" ${purHeader.charge_mode === 'APPORTION_TO_COST' ? 'selected' : ''}>Add to Landed Cost</option>
+                <option value="EXPENSE_SEPARATELY" ${purHeader.charge_mode === 'EXPENSE_SEPARATELY' ? 'selected' : ''}>Book as Expense</option>
+              </select>
+            </div>
+            <div class="flex flex-col items-end justify-between">
+              <div class="text-right font-bold text-sm mb-1">Bill Total: ₹${Number(landed.netPayable || 0).toFixed(2)}</div>
+              <button id="btn-save-purchase" type="button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-3 rounded-lg">Save Purchase Bill</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SAVED PURCHASES REGISTER (WITH VIEW / EDIT / DELETE) -->
+        <div class="space-y-2.5 pt-2">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <h3 class="font-bold text-sm text-slate-700 dark:text-slate-200">Saved Purchase Bills Register (${filteredBills.length})</h3>
+            <input id="pur-reg-search" value="${purchaseSearch}" placeholder="Search Bill No or Supplier..." class="px-3 py-1.5 text-xs w-64" />
+          </div>
+          <div class="table-shell overflow-x-auto">
+            <table class="text-xs text-left tabular-nums">
+              <thead>
+                <tr>
+                  <th>Bill / Ref No</th>
+                  <th>Date</th>
+                  <th>Supplier</th>
+                  <th class="text-center">Lines</th>
+                  <th class="text-right">Net Payable</th>
+                  <th>Status</th>
+                  <th class="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  filteredBills.length === 0
+                    ? `<tr><td colspan="7" class="py-6 text-center text-slate-500">No saved purchase bills found.</td></tr>`
+                    : filteredBills
+                        .map((b) => {
+                          const isVoid = String(b.last_edit_reason || '').startsWith('VOIDED:');
+                          return `
+                          <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 ${isVoid ? 'opacity-60' : ''}">
+                            <td class="font-semibold">${b.supplier_invoice_no || `PUR-${b.id}`}</td>
+                            <td>${String(b.bill_date || b.created_at || '').slice(0, 10)}</td>
+                            <td>${b.suppliers?.supplier_name || '-'}</td>
+                            <td class="text-center">${(b.purchase_items || []).length}</td>
+                            <td class="text-right font-bold">₹${Number(b.total_amount || 0).toFixed(2)}</td>
+                            <td>
+                              <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                isVoid
+                                  ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+                              }">${isVoid ? 'VOID' : `ACTIVE (Rev ${b.revision_no || 0})`}</span>
+                            </td>
+                            <td class="text-right whitespace-nowrap space-x-1">
+                              <button data-id="${b.id}" type="button" class="pur-view surface-muted px-2 py-1 rounded font-semibold hover:border-indigo-400">View</button>
+                              ${
+                                !isVoid
+                                  ? `<button data-id="${b.id}" type="button" class="pur-edit surface-muted px-2 py-1 rounded font-semibold text-amber-700 dark:text-amber-300 hover:border-amber-400">Edit</button>
+                                     <button data-id="${b.id}" type="button" class="pur-void surface-muted px-2 py-1 rounded font-semibold text-rose-700 dark:text-rose-300 hover:border-rose-400">Delete</button>`
+                                  : ''
+                              }
+                            </td>
+                          </tr>`;
+                        })
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+
+      document.getElementById('btn-pur-new-sup')?.addEventListener('click', () =>
+        openNewSupplierModal((created) => {
+          purHeader.supplier_id = String(created.id);
+          render();
+        })
+      );
+      document.getElementById('pur-sup-sel')?.addEventListener('change', (e) => {
+        purHeader.supplier_id = e.target.value;
+      });
+      document.getElementById('pur-bill-no')?.addEventListener('input', (e) => {
+        purHeader.supplier_invoice_no = e.target.value;
+      });
+      document.getElementById('pur-bill-date')?.addEventListener('change', (e) => {
+        purHeader.bill_date = e.target.value;
+      });
+      document.getElementById('pur-freight')?.addEventListener('change', (e) => {
+        purHeader.freight = parseFloat(e.target.value) || 0;
+        render();
+      });
+      document.getElementById('pur-packing')?.addEventListener('change', (e) => {
+        purHeader.packing = parseFloat(e.target.value) || 0;
+        render();
+      });
+      document.getElementById('pur-hamali')?.addEventListener('change', (e) => {
+        purHeader.hamali = parseFloat(e.target.value) || 0;
+        render();
+      });
+      document.getElementById('pur-chg-mode')?.addEventListener('change', (e) => {
+        purHeader.charge_mode = e.target.value;
+        render();
+      });
+
+      document.getElementById('btn-pur-add-line')?.addEventListener('click', () => {
+        const val = document.getElementById('pur-item-search').value.trim().toLowerCase();
+        const found = catalog.find(
+          (p) => `${p.model_name} [${p.sku_barcode}]`.toLowerCase() === val || p.sku_barcode?.toLowerCase() === val || p.model_name?.toLowerCase() === val
+        );
+        if (!found) return alert('Select a valid item from the catalog list.');
+        const pDef = Number(found.price_default ?? found.price_trade_b ?? 0);
+        const isGst = found.tax_category && found.tax_category !== 'NON_GST';
+        purLines.push({
+          product_id: found.id,
+          model_name: found.model_name,
+          sku_barcode: found.sku_barcode,
+          qty: 1,
+          purchase_rate: Number(found.cost_price || 0),
+          tax_mode: isGst ? 'GST' : 'NON_GST',
+          price_default: pDef,
+          gst_price: isGst ? Number(found.gst_official_price || pDef) : 0
+        });
+        render();
+      });
+
+      body.querySelectorAll('.pl-qty').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          purLines[Number(inp.dataset.idx)].qty = Math.max(1, parseInt(inp.value, 10) || 1);
+          render();
+        })
+      );
+      body.querySelectorAll('.pl-cost').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          purLines[Number(inp.dataset.idx)].purchase_rate = Math.max(0, parseFloat(inp.value) || 0);
+          render();
+        })
+      );
+      body.querySelectorAll('.pl-tax').forEach((sel) =>
+        sel.addEventListener('change', () => {
+          const line = purLines[Number(sel.dataset.idx)];
+          line.tax_mode = sel.value;
+          line.gst_price = sel.value === 'GST' ? line.price_default : 0;
+          render();
+        })
+      );
+      body.querySelectorAll('.pl-def').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          const line = purLines[Number(inp.dataset.idx)];
+          const oldDef = line.price_default;
+          line.price_default = Math.max(0, parseFloat(inp.value) || 0);
+          if (line.tax_mode === 'GST' && (line.gst_price === 0 || line.gst_price === oldDef)) {
+            line.gst_price = line.price_default;
+          }
+          render();
+        })
+      );
+      body.querySelectorAll('.pl-gst').forEach((inp) =>
+        inp.addEventListener('change', () => {
+          purLines[Number(inp.dataset.idx)].gst_price = Math.max(0, parseFloat(inp.value) || 0);
+          render();
+        })
+      );
+      body.querySelectorAll('.pl-del').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          purLines.splice(Number(btn.dataset.idx), 1);
+          render();
+        })
+      );
+
+      document.getElementById('btn-save-purchase')?.addEventListener('click', async () => {
+        if (!purLines.length) return alert('Add at least one item to the purchase bill.');
+        for (const l of purLines) {
+          if (l.tax_mode === 'GST' && (l.gst_price <= 0 || l.gst_price > l.price_default)) {
+            return alert(`Invalid GST Price on "${l.model_name}": must be > 0 and <= Default Price (₹${l.price_default}).`);
+          }
+        }
+
+        const supId = Number(purHeader.supplier_id);
+        const billNo = purHeader.supplier_invoice_no.trim() || `PUR-${Date.now().toString().slice(-6)}`;
+        const totalAmt = Number(landed.netPayable || 0);
+
+        if (supabase && isConfigured()) {
+          const { data: pInv, error: pErr } = await supabase
+            .from('purchase_invoices')
+            .insert({
+              supplier_id: supId,
+              supplier_invoice_no: billNo,
+              bill_date: purHeader.bill_date,
+              total_amount: totalAmt,
+              additional_charges: {
+                freight: purHeader.freight,
+                packing: purHeader.packing,
+                hamali: purHeader.hamali,
+                mode: purHeader.charge_mode
+              }
+            })
+            .select()
+            .single();
+          if (pErr) return alert(pErr.message);
+
+          for (let i = 0; i < purLines.length; i++) {
+            const l = purLines[i];
+            const finalCost = Number(landed.items?.[i]?.landed_unit_cost ?? l.purchase_rate);
+            const taxCategory =
+              l.tax_mode === 'NON_GST'
+                ? 'NON_GST'
+                : l.gst_price < l.price_default
+                ? 'GST_PARTIAL'
+                : 'GST_FULL';
+
+            await supabase.from('purchase_items').insert({
+              purchase_id: pInv.id,
+              product_id: l.product_id,
+              product_name: l.model_name,
+              qty: l.qty,
+              purchase_rate: finalCost,
+              subtotal: l.qty * l.purchase_rate
+            });
+
+            const existingProd = catalog.find((p) => Number(p.id) === Number(l.product_id));
+            const nextStk = Number(existingProd?.actual_stock_qty ?? existingProd?.stock_qty ?? 0) + l.qty;
+            await supabase
+              .from('products')
+              .update({
+                actual_stock_qty: nextStk,
+                cost_price: finalCost,
+                tax_category: taxCategory,
+                price_default: l.price_default,
+                gst_official_price: taxCategory === 'GST_PARTIAL' ? l.gst_price : 0
+              })
+              .eq('id', l.product_id);
+          }
+
+          const sup = suppliers.find((s) => Number(s.id) === supId);
+          if (sup) {
+            await supabase
+              .from('suppliers')
+              .update({ current_payable: Number(sup.current_payable || 0) + totalAmt })
+              .eq('id', supId);
+          }
+        }
+
+        alert(`Purchase Bill ${billNo} saved (₹${totalAmt.toFixed(2)})!`);
+        purLines = [];
+        purHeader.supplier_invoice_no = '';
+        purHeader.freight = 0;
+        purHeader.packing = 0;
+        purHeader.hamali = 0;
+        if (typeof refreshCatalog === 'function') await refreshCatalog();
+        await Promise.all([reloadSuppliers(), reloadPurchases()]);
+        render();
+      });
+
+      document.getElementById('pur-reg-search')?.addEventListener('input', (e) => {
+        purchaseSearch = e.target.value;
+        render();
+        const inp = document.getElementById('pur-reg-search');
+        inp?.focus();
+        inp?.setSelectionRange(inp.value.length, inp.value.length);
+      });
+
+      body.querySelectorAll('.pur-view').forEach((b) =>
+        b.addEventListener('click', () => {
+          const bill = purchaseBills.find((x) => String(x.id) === String(b.dataset.id));
+          if (bill) openPurchaseDetailsModal(bill);
+        })
+      );
+      body.querySelectorAll('.pur-edit').forEach((b) =>
+        b.addEventListener('click', () => {
+          const bill = purchaseBills.find((x) => String(x.id) === String(b.dataset.id));
+          if (bill) openPurchaseEditModal(bill);
+        })
+      );
+      body.querySelectorAll('.pur-void').forEach((b) =>
+        b.addEventListener('click', () => {
+          const bill = purchaseBills.find((x) => String(x.id) === String(b.dataset.id));
+          if (bill) voidPurchaseBill(bill);
+        })
+      );
+    }
+
+    // TAB 4: CONTROLLED SALES INVOICE EDITS (WITH VIEW / EDIT / DELETE)
+    else if (activeTab === 'edit-inv') {
+      const filteredSales = salesInvoices.filter((inv) => {
+        if (!invSearch) return true;
+        const hay = `${inv.invoice_no || ''} ${inv.customers?.shop_name || ''} ${inv.customers?.phone || ''}`.toLowerCase();
+        return hay.includes(invSearch.toLowerCase());
+      });
+
+      body.innerHTML = `
+        <div class="section-box flex flex-wrap justify-between items-center gap-2">
+          <div>
+            <h3 class="font-bold text-sm text-indigo-600 dark:text-indigo-400">Saved Sales Memos & Controlled Invoice Edits</h3>
+            <p class="text-[11px] text-slate-500">Preserves original invoice numbers, enforces GST filing lock dates, and logs before/after snapshots.</p>
+          </div>
+          <input id="sales-inv-search" value="${invSearch}" placeholder="Search Invoice No / Customer..." class="px-3 py-1.5 text-xs w-64" />
+        </div>
+
+        <div class="table-shell overflow-x-auto">
+          <table class="text-xs text-left tabular-nums">
+            <thead>
+              <tr>
+                <th>Invoice / Memo No</th>
+                <th>Date</th>
+                <th>Customer</th>
+                <th class="text-right">Net Payable</th>
+                <th class="text-right">Paid</th>
+                <th>Revision</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                filteredSales.length === 0
+                  ? `<tr><td colspan="7" class="py-8 text-center text-slate-500">No saved sales invoices found.</td></tr>`
+                  : filteredSales
+                      .map((inv) => {
+                        const isVoid = String(inv.last_edit_reason || '').startsWith('VOIDED:');
+                        return `
+                        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 ${isVoid ? 'opacity-60' : ''}">
+                          <td class="font-semibold">${inv.invoice_no}</td>
+                          <td>${String(inv.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+                          <td>${inv.customers?.shop_name || 'Walk-in'}</td>
+                          <td class="text-right font-bold">₹${Number(inv.net_payable || 0).toFixed(2)}</td>
+                          <td class="text-right">₹${Number(inv.paid_amount || 0).toFixed(2)}</td>
+                          <td>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              isVoid
+                                ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+                                : 'surface-muted'
+                            }">${isVoid ? 'VOID' : `Rev ${inv.revision_no || 0}`}</span>
+                          </td>
+                          <td class="text-right whitespace-nowrap space-x-1">
+                            <button data-id="${inv.id}" type="button" class="si-view surface-muted px-2 py-1 rounded font-semibold hover:border-indigo-400">View</button>
+                            ${
+                              !isVoid
+                                ? `<button data-id="${inv.id}" type="button" class="si-edit surface-muted px-2 py-1 rounded font-semibold text-amber-700 dark:text-amber-300 hover:border-amber-400">Edit</button>
+                                   <button data-id="${inv.id}" type="button" class="si-void surface-muted px-2 py-1 rounded font-semibold text-rose-700 dark:text-rose-300 hover:border-rose-400">Delete</button>`
+                                : ''
+                            }
+                          </td>
+                        </tr>`;
+                      })
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>`;
+
+      document.getElementById('sales-inv-search')?.addEventListener('input', (e) => {
+        invSearch = e.target.value;
+        render();
+        const inp = document.getElementById('sales-inv-search');
+        inp?.focus();
+        inp?.setSelectionRange(inp.value.length, inp.value.length);
+      });
+
+      body.querySelectorAll('.si-view').forEach((b) =>
+        b.addEventListener('click', () => {
+          const inv = salesInvoices.find((x) => String(x.id) === String(b.dataset.id));
+          if (inv) openSalesInvoiceViewModal(inv);
+        })
+      );
+      body.querySelectorAll('.si-edit').forEach((b) =>
+        b.addEventListener('click', () => {
+          const inv = salesInvoices.find((x) => String(x.id) === String(b.dataset.id));
+          if (inv) openSalesInvoiceEditModal(inv);
+        })
+      );
+      body.querySelectorAll('.si-void').forEach((b) =>
+        b.addEventListener('click', () => {
+          const inv = salesInvoices.find((x) => String(x.id) === String(b.dataset.id));
+          if (inv) voidSalesInvoice(inv);
+        })
+      );
+    }
+  }
+
+  render();
 }
