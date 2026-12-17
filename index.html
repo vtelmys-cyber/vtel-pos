@@ -3,10 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VTEL POS & Accounting PWA</title>
   <meta name="theme-color" content="#4f46e5" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>VTEL POS &amp; Accounting PWA</title>
   <link rel="manifest" href="./manifest.json" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -16,58 +14,46 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     :root {
-      --bg-canvas: #f1f5f9;
+      --bg-canvas: #f8fafc;
       --bg-surface: #ffffff;
-      --bg-muted: #f8fafc;
+      --bg-muted: #f1f5f9;
       --border-subtle: #cbd5e1;
-      --border-strong: #94a3b8;
       --text-primary: #0f172a;
       --text-secondary: #475569;
-      --accent-primary: #4f46e5;
-      --accent-hover: #4338ca;
     }
     html.dark {
-      --bg-canvas: #090d16;
+      --bg-canvas: #0b1120;
       --bg-surface: #111827;
       --bg-muted: #1e293b;
       --border-subtle: #334155;
-      --border-strong: #475569;
       --text-primary: #f8fafc;
       --text-secondary: #94a3b8;
-      --accent-primary: #6366f1;
-      --accent-hover: #4f46e5;
     }
     body {
       background-color: var(--bg-canvas);
       color: var(--text-primary);
-      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-
-    /* Unified Boxed Card & Container System */
     .surface-card {
       background-color: var(--bg-surface);
-      color: var(--text-primary);
       border: 1px solid var(--border-subtle);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
     }
     .surface-muted {
       background-color: var(--bg-muted);
-      color: var(--text-primary);
       border: 1px solid var(--border-subtle);
-    }
-    .kpi-box {
-      background-color: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-left: 4px solid var(--accent-primary);
-      border-radius: 0.75rem;
-      padding: 0.75rem 1rem;
     }
     .section-box {
       background-color: var(--bg-muted);
       border: 1px solid var(--border-subtle);
       border-radius: 0.75rem;
       padding: 0.875rem;
+    }
+    .kpi-box {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-left: 4px solid #4f46e5;
+      border-radius: 0.75rem;
+      padding: 0.75rem 1rem;
     }
     .table-shell {
       background-color: var(--bg-surface);
@@ -81,111 +67,91 @@
     }
     .table-shell thead th {
       background-color: var(--bg-muted);
-      color: var(--text-secondary);
       border-bottom: 1px solid var(--border-subtle);
-      padding: 0.6rem 0.75rem;
+      padding: 0.55rem 0.75rem;
       font-weight: 700;
-      text-transform: uppercase;
-      font-size: 11px;
-      letter-spacing: 0.02em;
     }
     .table-shell tbody td {
       border-bottom: 1px solid var(--border-subtle);
-      padding: 0.55rem 0.75rem;
+      padding: 0.5rem 0.75rem;
     }
     .table-shell tbody tr:last-child td {
       border-bottom: none;
     }
-
-    /* Consistent Input, Select & Textarea Framing Across All Workspaces */
-    #workspace input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
-    #workspace select,
-    #workspace textarea,
-    #global-modal input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
-    #global-modal select,
-    #global-modal textarea {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+    select,
+    textarea {
       background-color: var(--bg-surface);
       color: var(--text-primary);
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border-subtle);
       border-radius: 0.5rem;
     }
-    #workspace input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):focus,
-    #workspace select:focus,
-    #workspace textarea:focus,
-    #global-modal input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):focus,
-    #global-modal select:focus,
-    #global-modal textarea:focus {
+    input:focus, select:focus, textarea:focus {
       outline: none;
-      border-color: var(--accent-primary);
-      box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.2);
+      border-color: #6366f1;
     }
   </style>
 </head>
-<body class="min-h-screen font-sans antialiased selection:bg-indigo-100 selection:text-indigo-900">
+<body class="min-h-screen font-sans antialiased">
 
-  <!-- PIN + 2FA LOGIN OVERLAY -->
-  <div id="pin-screen" class="fixed inset-0 bg-slate-200/90 dark:bg-slate-950 flex items-center justify-center z-50 p-4">
-    <div class="surface-card rounded-2xl p-8 w-full max-w-sm shadow-xl text-center border-2 border-slate-300 dark:border-slate-700">
-      <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 mb-3">
+  <!-- PIN + 2FA LOGIN SCREEN -->
+  <div id="pin-screen" class="fixed inset-0 bg-slate-100 dark:bg-slate-950 flex items-center justify-center z-50 p-4">
+    <div class="surface-card rounded-2xl p-8 w-full max-w-sm shadow-xl text-center">
+      <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 mb-3 border border-indigo-200 dark:border-indigo-800">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
       </div>
-      <div class="text-xl font-bold tracking-tight">VTEL POS <span class="text-[10px] font-semibold text-slate-400 align-middle">v2.0</span></div>
+      <div class="text-xl font-extrabold tracking-tight">VTEL POS</div>
       <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
 
       <input id="pin-input" type="password" maxlength="6" placeholder="••••" autofocus
         onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
-        class="mt-5 w-full text-center text-2xl tracking-[0.5em] surface-muted border-2 border-slate-300 dark:border-slate-600 rounded-xl py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        class="mt-5 w-full text-center text-2xl tracking-[0.5em] surface-muted rounded-xl py-3" />
 
       <div id="totp-box" class="hidden mt-3">
-        <input id="totp-input" type="text" maxlength="6" inputmode="numeric" placeholder="6-Digit Authenticator 2FA Code"
+        <input id="totp-input" type="text" maxlength="6" placeholder="6-Digit Authenticator 2FA Code"
           onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
-          class="w-full text-center text-base tracking-[0.35em] surface-muted border border-amber-400 rounded-xl py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          class="w-full text-center text-sm tracking-[0.3em] surface-muted rounded-xl py-2.5 border-amber-500" />
       </div>
 
       <button id="pin-submit" type="button" onclick="window.__vtelUnlock()"
-        class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition cursor-pointer">
+        class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl shadow-sm transition">
         Unlock System
       </button>
-      <p id="pin-error" class="text-rose-600 dark:text-rose-400 text-xs mt-3 hidden font-medium break-words"></p>
+      <p id="pin-error" class="text-rose-600 dark:text-rose-400 text-xs mt-3 font-semibold hidden"></p>
+      <p class="text-[10px] text-slate-400 mt-4">VTEL POS v1.6.0-feedback3-4</p>
     </div>
   </div>
 
   <!-- MAIN APPLICATION SHELL -->
   <div id="app-shell" class="hidden flex flex-col min-h-screen">
-    <header class="surface-card border-x-0 border-t-0 border-b border-slate-300 dark:border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+    <header class="surface-card border-x-0 border-t-0 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
       <div class="flex flex-wrap items-center gap-2.5">
         <div class="flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20"></span>
-          <span class="font-bold text-base tracking-tight" id="header-shop-name">VTEL</span>
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <span id="header-shop-name" class="font-extrabold text-base tracking-tight">VTEL</span>
         </div>
-        <span id="role-badge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"></span>
-        <!-- Admin-only 3-Way Book Scope Toggle & FY Selector / Accountant locked pill -->
-        <div id="header-scope-wrap" class="flex flex-wrap items-center gap-1.5"></div>
+        <span id="role-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-md surface-muted"></span>
+        <div id="header-scope-wrap" class="flex flex-wrap items-center gap-2"></div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2 text-xs">
-        <button id="btn-install-pwa" type="button" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg font-medium transition">
-          Install App
-        </button>
         <span id="net-status" class="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-semibold">Online</span>
         <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 font-semibold">0 Queued</span>
-        <button id="btn-theme-toggle" type="button" onclick="window.__vtelToggleTheme()" title="Switch Daylight / Midnight Theme"
-          class="surface-muted hover:border-indigo-400 px-2.5 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 transition">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
-          </svg>
+        <button id="btn-install-pwa" type="button" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg font-semibold">Install App</button>
+        <button id="btn-theme-toggle" type="button" onclick="window.__vtelToggleTheme()"
+          class="surface-muted hover:border-indigo-400 px-2.5 py-1.5 rounded-lg font-semibold transition">
           <span id="theme-label">Midnight</span>
         </button>
-        <button id="btn-logout" type="button" onclick="window.__vtelLogout()"
-          class="surface-muted hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 px-3 py-1.5 rounded-lg font-semibold transition">
+        <button id="btn-logout" type="button"
+          class="surface-muted hover:border-rose-400 px-3 py-1.5 rounded-lg font-semibold transition">
           Switch Role / Lock
         </button>
       </div>
     </header>
 
-    <nav id="module-nav" class="surface-muted border-x-0 border-t-0 border-b border-slate-300 dark:border-slate-800 px-4 py-2 flex flex-wrap gap-1.5 text-xs"></nav>
+    <nav id="module-nav" class="surface-card border-x-0 border-t-0 px-4 py-2 flex flex-wrap gap-1.5 text-xs"></nav>
     <main id="workspace" class="flex-1 p-3 md:p-4 max-w-[1440px] w-full mx-auto"></main>
   </div>
 
@@ -205,6 +171,9 @@
       const SUPABASE_URL = 'https://dmmqrwucuqwpejdjvymn.supabase.co';
       const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRtbXFyd3VjdXF3cGVqZGp2eW1uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyNzc5MjYsImV4cCI6MjExMTg1MzkyNn0.o6dkLp7l6jxQXFoS7mhzvOuMrepyhCA0vHcmbpZGNZk';
       const SESSION_KEY = 'vtel_active_session';
+      const LOCKOUT_KEY = 'vtel_login_lockout';
+      const MAX_ATTEMPTS = 5;
+      const LOCKOUT_MS = 15 * 60 * 1000;
       window.__vtelMemSession = null;
 
       function esc(val) {
@@ -218,8 +187,7 @@
 
       function sanitizeBrand(val, fallback) {
         const s = String(val || '').trim();
-        if (!s) return fallback || 'VTEL';
-        return s.replace(/mobix/gi, 'VTEL');
+        return s ? s.replace(/mobix/gi, 'VTEL') : (fallback || 'VTEL');
       }
 
       function showPinError(msg) {
@@ -234,7 +202,7 @@
       }
 
       window.onerror = function (msg, src, line) {
-        showPinError('Script error: ' + msg + ' (line ' + line + ')');
+        showPinError('Script error: ' + msg + (line ? ' (line ' + line + ')' : ''));
       };
 
       // Theme setup
@@ -260,18 +228,24 @@
         syncThemeLabel();
       };
 
-      // Global modal helpers used by every module
+      // Global modal helpers used by every workspace module
       window.vtelOpenModal = function (title, bodyHtml) {
-        document.getElementById('global-modal-title').textContent = title || 'Details';
-        document.getElementById('global-modal-body').innerHTML = bodyHtml || '';
-        document.getElementById('global-modal').classList.remove('hidden');
+        const t = document.getElementById('global-modal-title');
+        const b = document.getElementById('global-modal-body');
+        const m = document.getElementById('global-modal');
+        if (t) t.textContent = title || 'Details';
+        if (b) b.innerHTML = bodyHtml || '';
+        if (m) m.classList.remove('hidden');
       };
       window.vtelCloseModal = function () {
-        document.getElementById('global-modal').classList.add('hidden');
+        document.getElementById('global-modal')?.classList.add('hidden');
       };
       document.getElementById('global-modal-close')?.addEventListener('click', window.vtelCloseModal);
       document.getElementById('global-modal')?.addEventListener('click', function (e) {
         if (e.target && e.target.id === 'global-modal') window.vtelCloseModal();
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') window.vtelCloseModal();
       });
 
       // PWA Service Worker & Install Prompt
@@ -328,6 +302,39 @@
         } catch (e) {}
       }
 
+      // --- LOCKOUT HELPERS ---
+      function getLockoutState() {
+        try {
+          const raw = JSON.parse(localStorage.getItem(LOCKOUT_KEY) || '{}');
+          if (raw.lockedUntil && raw.lockedUntil > Date.now()) {
+            return { locked: true, remainingMin: Math.ceil((raw.lockedUntil - Date.now()) / 60000), attempts: raw.attempts || MAX_ATTEMPTS };
+          }
+          if (raw.lockedUntil && raw.lockedUntil <= Date.now()) {
+            localStorage.removeItem(LOCKOUT_KEY);
+            return { locked: false, remainingMin: 0, attempts: 0 };
+          }
+          return { locked: false, remainingMin: 0, attempts: raw.attempts || 0 };
+        } catch (e) {
+          return { locked: false, remainingMin: 0, attempts: 0 };
+        }
+      }
+
+      function recordFailedAttempt() {
+        try {
+          const st = getLockoutState();
+          const attempts = (st.attempts || 0) + 1;
+          const lockedUntil = attempts >= MAX_ATTEMPTS ? Date.now() + LOCKOUT_MS : 0;
+          localStorage.setItem(LOCKOUT_KEY, JSON.stringify({ attempts, lockedUntil }));
+          return { attempts, locked: Boolean(lockedUntil) };
+        } catch (e) {
+          return { attempts: 1, locked: false };
+        }
+      }
+
+      function clearFailedAttempts() {
+        try { localStorage.removeItem(LOCKOUT_KEY); } catch (e) {}
+      }
+
       // --- NATIVE WEB CRYPTO RFC-6238 TOTP VERIFIER (Zero CDN dependency) ---
       function base32ToBytes(b32) {
         const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -344,9 +351,13 @@
         return bytes;
       }
 
-      async function verifyTotpCode(secretBase32, userCode, windowSteps = 1) {
-        const code = String(userCode || '').trim();
+      async function verifyTotpCode(secretBase32, userCode, windowSteps) {
+        const steps = typeof windowSteps === 'number' ? windowSteps : 1;
+        const code = String(userCode || '').replace(/\s+/g, '');
         if (!/^\d{6}$/.test(code)) return false;
+        if (!window.crypto || !window.crypto.subtle) {
+          throw new Error('2FA requires HTTPS or http://localhost.');
+        }
         const keyBytes = base32ToBytes(secretBase32);
         if (!keyBytes.length) return false;
 
@@ -355,7 +366,7 @@
         );
         const nowCounter = Math.floor(Date.now() / 1000 / 30);
 
-        for (let offset = -windowSteps; offset <= windowSteps; offset++) {
+        for (let offset = -steps; offset <= steps; offset++) {
           const counter = nowCounter + offset;
           const buf = new ArrayBuffer(8);
           const view = new DataView(buf);
@@ -375,39 +386,65 @@
         return false;
       }
 
-      // --- DIRECT SUPABASE REST HELPER ---
-      async function supaRest(path, options = {}) {
-        const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
-          method: options.method || 'GET',
-          headers: {
-            apikey: SUPABASE_ANON_KEY,
-            Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
-            'Content-Type': 'application/json',
-            ...(options.headers || {})
-          },
-          body: options.body ? JSON.stringify(options.body) : undefined
-        });
-        if (!res.ok) {
-          const errTxt = await res.text();
-          throw new Error('HTTP ' + res.status + ': ' + errTxt);
+      // --- DIRECT SUPABASE REST HELPER (With 6s Timeout) ---
+      async function supaRest(path, options) {
+        const opts = options || {};
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(function () { controller.abort(); }, opts.timeoutMs || 6000) : null;
+        try {
+          const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
+            method: opts.method || 'GET',
+            headers: Object.assign({
+              apikey: SUPABASE_ANON_KEY,
+              Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+              'Content-Type': 'application/json'
+            }, opts.headers || {}),
+            body: opts.body ? JSON.stringify(opts.body) : undefined,
+            signal: controller ? controller.signal : undefined
+          });
+          if (!res.ok) {
+            const errTxt = await res.text();
+            throw new Error('HTTP ' + res.status + ': ' + errTxt);
+          }
+          const txt = await res.text();
+          return txt ? JSON.parse(txt) : null;
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-        const txt = await res.text();
-        return txt ? JSON.parse(txt) : null;
       }
 
       function saveSession(obj, persistent) {
         window.__vtelMemSession = obj;
         try {
           sessionStorage.setItem(SESSION_KEY, JSON.stringify(obj));
-          if (persistent) localStorage.setItem(SESSION_KEY, JSON.stringify(obj));
-          else localStorage.removeItem(SESSION_KEY);
+          sessionStorage.setItem('vtel_auth_session', JSON.stringify(obj));
+          if (persistent) {
+            localStorage.setItem(SESSION_KEY, JSON.stringify(obj));
+            localStorage.setItem('vtel_auth_session', JSON.stringify(obj));
+          } else {
+            localStorage.removeItem(SESSION_KEY);
+            localStorage.removeItem('vtel_auth_session');
+          }
+        } catch (e) {}
+      }
+
+      function clearSession() {
+        window.__vtelMemSession = null;
+        try {
+          sessionStorage.removeItem(SESSION_KEY);
+          sessionStorage.removeItem('vtel_auth_session');
+          localStorage.removeItem(SESSION_KEY);
+          localStorage.removeItem('vtel_auth_session');
         } catch (e) {}
       }
 
       function readSession() {
         if (window.__vtelMemSession) return window.__vtelMemSession;
         try {
-          const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+          const raw = sessionStorage.getItem(SESSION_KEY) ||
+            localStorage.getItem(SESSION_KEY) ||
+            sessionStorage.getItem('vtel_auth_session') ||
+            localStorage.getItem('vtel_auth_session');
           return raw ? JSON.parse(raw) : null;
         } catch (e) {
           return null;
@@ -439,14 +476,15 @@
       };
       let catalog = [];
       let currentModule = 'pos';
-      let currentSettingsTab = 'PROFILE'; // PROFILE | MARGINS | ACCESS | SECURITY
+      let currentSettingsTab = 'PROFILE';
       let accessRoleTab = 'DELEGATE_ACCOUNTANT';
       let accessSearch = '';
       let stopAutoLock = null;
+      let versionPollTimer = null;
 
       function getEffectiveScope(session) {
-        if (session?.role === 'ACCOUNTANT') return 'GST_STATUTORY';
-        if (session?.role === 'ADMIN') {
+        if (session && session.role === 'ACCOUNTANT') return 'GST_STATUTORY';
+        if (session && session.role === 'ADMIN') {
           return ['GST_STATUTORY', 'NON_GST', 'COMBINED'].includes(appSettings.book_scope_mode)
             ? appSettings.book_scope_mode
             : 'COMBINED';
@@ -465,13 +503,12 @@
         if (session.role === 'ADMIN') return true;
         if (modId === 'settings') return false;
 
-        const modDef = MODULES.find((m) => m.id === modId);
+        const modDef = MODULES.find(function (m) { return m.id === modId; });
         const featMap = appSettings.role_feature_permissions;
-        if (modDef?.featurePrefix && featMap && Array.isArray(featMap[session.role])) {
-          const allowedByFeat = featMap[session.role].some((k) => String(k).startsWith(modDef.featurePrefix));
-          // Keep delegate_permissions legacy check safe for ACCOUNTANT / COUNTER / DELEGATE
-          if (allowedByFeat) return true;
-          return false;
+        if (modDef && modDef.featurePrefix && featMap && Array.isArray(featMap[session.role])) {
+          return featMap[session.role].some(function (k) {
+            return String(k).startsWith(modDef.featurePrefix);
+          });
         }
 
         if (session.role === 'COUNTER') return ['pos', 'stock', 'godowns', 'gst-register'].includes(modId);
@@ -483,9 +520,24 @@
         return false;
       }
 
+      async function persistSettings(updates) {
+        try {
+          const mod = await import('./modules/settings.js');
+          const saved = await mod.saveAppSettings(updates);
+          appSettings = Object.assign({}, appSettings, saved || {}, updates);
+          return appSettings;
+        } catch (err) {
+          appSettings = Object.assign({}, appSettings, updates);
+          throw err;
+        }
+      }
+
       function renderHeaderControls(session) {
         const shopEl = document.getElementById('header-shop-name');
         if (shopEl) shopEl.textContent = sanitizeBrand(appSettings.shop_name, 'VTEL');
+
+        const roleEl = document.getElementById('role-badge');
+        if (roleEl && session) roleEl.textContent = session.role;
 
         const wrap = document.getElementById('header-scope-wrap');
         if (!wrap || !session) return;
@@ -493,10 +545,867 @@
         if (session.role === 'ADMIN') {
           const mode = getEffectiveScope(session);
           const fyOpts = getFyOptions();
-          const btnCls = (k) =>
-            k === mode
+          const btnCls = function (k) {
+            return k === mode
               ? 'scope-btn px-2 py-0.5 rounded font-bold bg-indigo-600 text-white border border-indigo-600 transition'
               : 'scope-btn px-2 py-0.5 rounded font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-indigo-400 transition';
+          };
 
-          wrap.innerHTML = `
-            <div class="inline-flex items-
+          wrap.innerHTML =
+            '<div class="inline-flex items-center gap-1 p-0.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 text-[11px]">' +
+              '<button type="button" data-scope="GST_STATUTORY" class="' + btnCls('GST_STATUTORY') + '">GST Statutory</button>' +
+              '<button type="button" data-scope="NON_GST" class="' + btnCls('NON_GST') + '">Non-GST Full</button>' +
+              '<button type="button" data-scope="COMBINED" class="' + btnCls('COMBINED') + '">Combined Full</button>' +
+            '</div>' +
+            '<select id="header-fy-sel" title="Active Financial Year" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700">' +
+              fyOpts.map(function (fy) {
+                return '<option value="' + esc(fy) + '"' + (appSettings.active_fy === fy ? ' selected' : '') + '>FY ' + esc(fy) + '</option>';
+              }).join('') +
+            '</select>';
+
+          wrap.querySelectorAll('.scope-btn').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+              const nextScope = btn.dataset.scope;
+              try {
+                await persistSettings({ book_scope_mode: nextScope });
+              } catch (e) {
+                appSettings.book_scope_mode = nextScope;
+              }
+              renderHeaderControls(session);
+              renderActiveModule(currentModule);
+            });
+          });
+
+          const fySel = document.getElementById('header-fy-sel');
+          if (fySel) {
+            fySel.addEventListener('change', async function (e) {
+              const nextFy = e.target.value;
+              try {
+                await persistSettings({ active_fy: nextFy });
+              } catch (err) {
+                appSettings.active_fy = nextFy;
+              }
+              renderActiveModule(currentModule);
+            });
+          }
+        } else if (session.role === 'ACCOUNTANT') {
+          const fyOpts = getFyOptions();
+          wrap.innerHTML =
+            '<span class="px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">GST Statutory (Locked)</span>' +
+            '<select id="header-fy-sel" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700">' +
+              fyOpts.map(function (fy) {
+                return '<option value="' + esc(fy) + '"' + (appSettings.active_fy === fy ? ' selected' : '') + '>FY ' + esc(fy) + '</option>';
+              }).join('') +
+            '</select>';
+          const fySel = document.getElementById('header-fy-sel');
+          if (fySel) {
+            fySel.addEventListener('change', function (e) {
+              appSettings.active_fy = e.target.value;
+              renderActiveModule(currentModule);
+            });
+          }
+        } else {
+          wrap.innerHTML = '';
+        }
+      }
+
+      async function loadSettingsIntoMemory() {
+        try {
+          const mod = await import('./modules/settings.js');
+          if (typeof mod.loadAppSettings === 'function') {
+            const loaded = await mod.loadAppSettings();
+            if (loaded) appSettings = Object.assign({}, appSettings, loaded);
+            return;
+          }
+        } catch (e) {}
+        if (navigator.onLine !== false) {
+          try {
+            const rows = await supaRest('app_settings?id=eq.1&select=*');
+            if (Array.isArray(rows) && rows[0]) {
+              const ext = rows[0].print_formats && rows[0].print_formats._vtel_ext_v3 ? rows[0].print_formats._vtel_ext_v3 : {};
+              appSettings = Object.assign({}, appSettings, rows[0], ext);
+            }
+          } catch (e) {}
+        }
+      }
+
+      async function refreshCatalog(role) {
+        try {
+          const stockMod = await import('./modules/stock.js');
+          if (typeof stockMod.loadCatalog === 'function') {
+            catalog = await stockMod.loadCatalog(role || (readSession() && readSession().role) || 'COUNTER');
+          }
+        } catch (e) {
+          console.warn('Catalog load skipped:', e);
+        }
+      }
+
+      function stopBackgroundSecurity() {
+        if (typeof stopAutoLock === 'function') {
+          try { stopAutoLock(); } catch (e) {}
+          stopAutoLock = null;
+        }
+        if (versionPollTimer) {
+          clearInterval(versionPollTimer);
+          versionPollTimer = null;
+        }
+      }
+
+      function showPinScreen(msg) {
+        stopBackgroundSecurity();
+        document.getElementById('app-shell')?.classList.add('hidden');
+        document.getElementById('pin-screen')?.classList.remove('hidden');
+        const totpBox = document.getElementById('totp-box');
+        if (totpBox) totpBox.classList.add('hidden');
+        const pinInp = document.getElementById('pin-input');
+        const totpInp = document.getElementById('totp-input');
+        if (pinInp) pinInp.value = '';
+        if (totpInp) totpInp.value = '';
+        showPinError(msg || '');
+        setTimeout(function () { if (pinInp) pinInp.focus(); }, 60);
+      }
+
+      function attachIdleLock(session) {
+        if (!session || session.role === 'COUNTER') return;
+        let timer = null;
+        const resetTimer = function () {
+          clearTimeout(timer);
+          timer = setTimeout(function () {
+            window.__vtelLogout('Session locked due to 15 min inactivity.');
+          }, 15 * 60 * 1000);
+        };
+        const onKey = function (e) {
+          if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'l') {
+            e.preventDefault();
+            window.__vtelLogout('Session locked (Ctrl+L).');
+          }
+        };
+        ['mousemove', 'keydown', 'click'].forEach(function (ev) {
+          window.addEventListener(ev, resetTimer, { passive: true });
+        });
+        window.addEventListener('keydown', onKey);
+        resetTimer();
+        stopAutoLock = function () {
+          clearTimeout(timer);
+          ['mousemove', 'keydown', 'click'].forEach(function (ev) {
+            window.removeEventListener(ev, resetTimer);
+          });
+          window.removeEventListener('keydown', onKey);
+        };
+      }
+
+      window.__vtelLogout = function (reasonMsg) {
+        clearSession();
+        showPinScreen(typeof reasonMsg === 'string' ? reasonMsg : '');
+      };
+      document.getElementById('btn-logout')?.addEventListener('click', function () {
+        window.__vtelLogout('');
+      });
+
+      // --- MAIN PIN + 2FA UNLOCK HANDLER (DIRECT SUPABASE REST + WEB CRYPTO TOTP) ---
+      window.__vtelUnlock = async function () {
+        const pinEl = document.getElementById('pin-input');
+        const totpEl = document.getElementById('totp-input');
+        const totpBox = document.getElementById('totp-box');
+        const btn = document.getElementById('pin-submit');
+
+        const cleanPin = String(pinEl ? pinEl.value : '').trim();
+        const totpCode = String(totpEl ? totpEl.value : '').trim();
+
+        const lock = getLockoutState();
+        if (lock.locked) {
+          showPinError('Locked out due to repeated failed attempts. Try again in ' + lock.remainingMin + ' min.');
+          return;
+        }
+        if (!cleanPin) {
+          showPinError('Please enter your PIN.');
+          if (pinEl) pinEl.focus();
+          return;
+        }
+
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Checking...';
+        }
+        showPinError('');
+
+        try {
+          let result = null;
+          let sessionVersion = 1;
+          let totpSecret = null;
+
+          if (navigator.onLine !== false) {
+            try {
+              const rpcRes = await supaRest('rpc/verify_role_pin', {
+                method: 'POST',
+                body: { p_pin: cleanPin }
+              });
+              if (!rpcRes || !rpcRes.valid) {
+                const fail = recordFailedAttempt();
+                showPinError(fail.locked ? 'Too many failed attempts. Locked for 15 minutes.' : 'Invalid PIN.');
+                return;
+              }
+              result = rpcRes;
+
+              const cfgRows = await supaRest('app_settings?id=eq.1&select=session_version,totp_secrets,delegate_permissions');
+              const cfg = Array.isArray(cfgRows) && cfgRows[0] ? cfgRows[0] : null;
+              if (cfg) {
+                sessionVersion = Number(cfg.session_version || 1);
+                const secrets = cfg.totp_secrets || {};
+                totpSecret = secrets[result.role] || secrets[String(result.role || '').toLowerCase()] || null;
+                if (result.role === 'DELEGATE_ACCOUNTANT' && Array.isArray(cfg.delegate_permissions)) {
+                  result.permissions = cfg.delegate_permissions;
+                }
+              }
+            } catch (netErr) {
+              const msg = netErr && netErr.name === 'AbortError'
+                ? 'Login request timed out. Check your internet connection.'
+                : ('Server login error: ' + (netErr && netErr.message ? netErr.message : netErr));
+              showPinError(msg);
+              return;
+            }
+          } else {
+            const fb = FALLBACK_ROLES[cleanPin];
+            if (!fb) {
+              const fail = recordFailedAttempt();
+              showPinError(fail.locked ? 'Too many failed attempts. Locked for 15 minutes.' : 'Invalid PIN (Offline).');
+              return;
+            }
+            result = { valid: true, role: fb.role, permissions: fb.permissions, offline: true };
+          }
+
+          if (totpSecret && String(totpSecret).trim()) {
+            if (totpBox) totpBox.classList.remove('hidden');
+            if (!totpCode) {
+              showPinError('Enter your 6-digit Authenticator 2FA code.');
+              if (totpEl) totpEl.focus();
+              return;
+            }
+            let totpOk = false;
+            try {
+              totpOk = await verifyTotpCode(totpSecret, totpCode, 1);
+            } catch (tErr) {
+              showPinError(tErr.message || 'Could not verify 2FA code.');
+              return;
+            }
+            if (!totpOk) {
+              const fail = recordFailedAttempt();
+              showPinError(fail.locked ? 'Too many failed attempts. Locked for 15 minutes.' : 'Invalid 6-digit Authenticator 2FA code.');
+              if (totpEl) { totpEl.value = ''; totpEl.focus(); }
+              return;
+            }
+          }
+
+          clearFailedAttempts();
+          const sessionObj = {
+            role: result.role,
+            permissions: result.permissions || [],
+            session_version: sessionVersion,
+            loggedInAt: Date.now(),
+            offline: Boolean(result.offline)
+          };
+          saveSession(sessionObj, result.role === 'COUNTER');
+
+          if (pinEl) pinEl.value = '';
+          if (totpEl) totpEl.value = '';
+          if (totpBox) totpBox.classList.add('hidden');
+
+          if (navigator.onLine !== false) {
+            supaRest('rpc/log_security_event', {
+              method: 'POST',
+              body: {
+                p_event_type: 'LOGIN_OK',
+                p_role: sessionObj.role,
+                p_device_fingerprint: localStorage.getItem('vtel_device_fingerprint') || 'BROWSER',
+                p_details: 'Unlocked via index.html REST+TOTP'
+              }
+            }).catch(function () {});
+          }
+
+          await bootWorkspace(sessionObj);
+        } catch (err) {
+          showPinError('Unlock failed: ' + (err && err.message ? err.message : err));
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Unlock System';
+          }
+        }
+      };
+
+      function updateNavStyles(modId) {
+        document.querySelectorAll('#module-nav .nav-btn').forEach(function (b) {
+          if (b.dataset.mod === modId) {
+            b.className = 'nav-btn px-3 py-1.5 rounded-lg font-bold bg-indigo-600 text-white shadow-2xs border border-indigo-600 transition';
+          } else {
+            b.className = 'nav-btn px-3 py-1.5 rounded-lg font-semibold surface-muted hover:border-indigo-400 transition';
+          }
+        });
+      }
+
+      async function bootWorkspace(session) {
+        document.getElementById('pin-screen')?.classList.add('hidden');
+        document.getElementById('app-shell')?.classList.remove('hidden');
+
+        await loadSettingsIntoMemory();
+        renderHeaderControls(session);
+        await refreshCatalog(session.role);
+        refreshOutboxBadge();
+
+        stopBackgroundSecurity();
+        attachIdleLock(session);
+        versionPollTimer = setInterval(async function () {
+          if (navigator.onLine === false) return;
+          try {
+            const rows = await supaRest('app_settings?id=eq.1&select=session_version');
+            const serverVer = Number(rows && rows[0] ? rows[0].session_version || 1 : 1);
+            if (serverVer > Number(session.session_version || 1)) {
+              window.__vtelLogout('Logged out remotely by Super Admin.');
+            }
+          } catch (e) {}
+        }, 60000);
+
+        const allowed = MODULES.filter(function (m) { return canAccess(session, m.id); });
+        const nav = document.getElementById('module-nav');
+        if (nav) {
+          nav.innerHTML = allowed.map(function (m) {
+            return '<button type="button" data-mod="' + m.id + '" class="nav-btn px-3 py-1.5 rounded-lg font-semibold surface-muted transition">' + esc(m.label) + '</button>';
+          }).join('');
+          nav.querySelectorAll('.nav-btn').forEach(function (b) {
+            b.addEventListener('click', function () { renderActiveModule(b.dataset.mod); });
+          });
+        }
+
+        if (allowed.length > 0) {
+          const defaultMod = session.role === 'ACCOUNTANT' && allowed.some(function (m) { return m.id === 'gst-register'; })
+            ? 'gst-register'
+            : allowed[0].id;
+          await renderActiveModule(defaultMod);
+        }
+      }
+
+      // --- 4-TAB ADMIN SETTINGS CONSOLE ---
+      async function renderAdminSettings(ws, session) {
+        let defsMod = {};
+        let setMod = {};
+        try { defsMod = await import('./config/defaults.js'); } catch (e) {}
+        try { setMod = await import('./modules/settings.js'); } catch (e) {}
+
+        const featureCatalog = Array.isArray(defsMod.FEATURE_ACCESS_CATALOG) ? defsMod.FEATURE_ACCESS_CATALOG : [];
+        const tierKeys = ['DEFAULT', 'TRADE_A', 'TRADE_B', 'TRADE_C', 'TRADE_D', 'RETAIL'];
+        const priceNames = Object.assign({
+          DEFAULT: 'Default Price',
+          TRADE_A: 'Super Distributors',
+          TRADE_B: 'Micro Distributors',
+          TRADE_C: 'Gold Customers',
+          TRADE_D: 'Silver Customers',
+          RETAIL: 'Retail Customers'
+        }, appSettings.price_list_names || {});
+        const gstProf = Object.assign({
+          legal_name: appSettings.shop_name || 'VTEL',
+          trade_name: '',
+          tagline: '',
+          gstin: appSettings.shop_gstin || '',
+          address: '',
+          phone: appSettings.shop_phone || '',
+          email: '',
+          state_name: 'Karnataka',
+          state_code: appSettings.shop_state_code || '29',
+          bank_name: '',
+          bank_ac_no: '',
+          bank_ifsc: '',
+          bank_branch: '',
+          terms: 'Subject to Mysuru jurisdiction. Goods once sold will not be taken back.',
+          signatory: 'Authorised Signatory'
+        }, appSettings.gst_print_profile || {});
+        const markup = JSON.parse(JSON.stringify(appSettings.tier_markup_rules || {
+          mode: 'MARKUP_ON_COST',
+          round_off: 'SMART_50',
+          default_pct: { DEFAULT: 25, TRADE_A: 8, TRADE_B: 12, TRADE_C: 15, TRADE_D: 20, RETAIL: 45 },
+          category_overrides: {}
+        }));
+        if (!markup.default_pct) markup.default_pct = {};
+        if (!markup.category_overrides) markup.category_overrides = {};
+
+        const tabs = [
+          { id: 'PROFILE', label: '1. Shop, GST Print Profile & Books' },
+          { id: 'MARGINS', label: '2. Category Margin % & Prices' },
+          { id: 'ACCESS', label: '3. Role Access Rights' },
+          { id: 'SECURITY', label: '4. 2FA, Matrix & Danger Zone' }
+        ];
+
+        ws.innerHTML =
+          '<div class="surface-card rounded-xl p-5 space-y-4 text-xs">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-700">' +
+              '<div>' +
+                '<h2 class="font-bold text-base text-indigo-600 dark:text-indigo-400">Admin Settings Console</h2>' +
+                '<p class="text-[11px] text-slate-500">Separate Counter Memo &amp; GST Tax Invoice profiles, universal margins, role permissions &amp; 2FA security.</p>' +
+              '</div>' +
+              '<div class="flex flex-wrap gap-1.5">' +
+                tabs.map(function (t) {
+                  return '<button type="button" data-stab="' + t.id + '" class="adm-stab px-3 py-1.5 rounded-lg font-semibold border transition ' +
+                    (currentSettingsTab === t.id ? 'bg-indigo-600 text-white border-indigo-600' : 'surface-muted hover:border-indigo-400') +
+                    '">' + esc(t.label) + '</button>';
+                }).join('') +
+              '</div>' +
+            '</div>' +
+            '<div id="adm-stab-body" class="space-y-4"></div>' +
+          '</div>';
+
+        ws.querySelectorAll('.adm-stab').forEach(function (b) {
+          b.addEventListener('click', function () {
+            currentSettingsTab = b.dataset.stab;
+            renderAdminSettings(ws, session);
+          });
+        });
+
+        const body = document.getElementById('adm-stab-body');
+        if (!body) return;
+
+        if (currentSettingsTab === 'PROFILE') {
+          body.innerHTML =
+            '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
+              '<div class="section-box space-y-3">' +
+                '<h3 class="font-bold text-sm text-indigo-600 dark:text-indigo-400">Counter Memo &amp; Estimate Profile (No GSTIN)</h3>' +
+                '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">' +
+                  '<div><label class="font-semibold">Display Name</label><input id="s-shop-name" value="' + esc(sanitizeBrand(appSettings.shop_name, 'VTEL')) + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div><label class="font-semibold">Counter Phone</label><input id="s-shop-phone" value="' + esc(appSettings.shop_phone || '') + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div class="sm:col-span-2"><label class="font-semibold">Counter Tagline</label><input id="s-tagline" value="' + esc(appSettings.print_header_tagline || '') + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div class="sm:col-span-2"><label class="font-semibold">Counter Address (Optional)</label><input id="s-addr" value="' + esc(appSettings.shop_address || '') + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div class="sm:col-span-2"><label class="font-semibold">Memo Footer Note</label><input id="s-footer" value="' + esc(appSettings.print_footer_note || appSettings.memo_footer_text || '') + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div><label class="font-semibold">GST Filing Lock Date</label><input id="s-lock-date" type="date" value="' + esc(appSettings.gst_filing_lock_date || '') + '" class="w-full mt-1 p-2" /></div>' +
+                  '<label class="flex items-center gap-2 mt-5 font-semibold cursor-pointer"><input id="s-prev-bal" type="checkbox"' + (appSettings.show_prev_bal_counter ? ' checked' : '') + ' /><span>Show Prev Bal to Counter</span></label>' +
+                '</div>' +
+                '<div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">' +
+                  '<div><label class="text-[11px] font-semibold">Counter PIN</label><input id="s-pin-counter" value="' + esc(appSettings.pin_counter || '1111') + '" class="w-full mt-1 p-1.5 font-mono" /></div>' +
+                  '<div><label class="text-[11px] font-semibold">Accountant PIN</label><input id="s-pin-acc" value="' + esc(appSettings.pin_accountant || '2222') + '" class="w-full mt-1 p-1.5 font-mono" /></div>' +
+                  '<div><label class="text-[11px] font-semibold">Delegate PIN</label><input id="s-pin-del" value="' + esc(appSettings.pin_delegate || '3333') + '" class="w-full mt-1 p-1.5 font-mono" /></div>' +
+                  '<div><label class="text-[11px] font-semibold">Admin PIN</label><input id="s-pin-admin" value="' + esc(appSettings.pin_admin || '1234') + '" class="w-full mt-1 p-1.5 font-mono" /></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="section-box space-y-3 border-2 border-indigo-200 dark:border-indigo-800">' +
+                '<h3 class="font-bold text-sm text-indigo-600 dark:text-indigo-400">Official GST Tax Invoice Print Profile</h3>' +
+                '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">' +
+                  '<div><label class="font-semibold">Registered Legal Name *</label><input id="gp-legal" value="' + esc(gstProf.legal_name) + '" class="w-full mt-1 p-2 font-semibold" /></div>' +
+                  '<div><label class="font-semibold">Trade Name (Optional)</label><input id="gp-trade" value="' + esc(gstProf.trade_name) + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div><label class="font-semibold">GSTIN (15-Char)</label><input id="gp-gstin" value="' + esc(gstProf.gstin) + '" class="w-full mt-1 p-2 uppercase font-mono" /></div>' +
+                  '<div><label class="font-semibold">Email</label><input id="gp-email" value="' + esc(gstProf.email) + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div><label class="font-semibold">Phone</label><input id="gp-phone" value="' + esc(gstProf.phone) + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div class="grid grid-cols-3 gap-1.5"><div class="col-span-2"><label class="font-semibold">State</label><input id="gp-state" value="' + esc(gstProf.state_name) + '" class="w-full mt-1 p-2" /></div><div><label class="font-semibold">Code</label><input id="gp-scode" value="' + esc(gstProf.state_code) + '" class="w-full mt-1 p-2 font-mono" /></div></div>' +
+                  '<div class="sm:col-span-2"><label class="font-semibold">Registered Address</label><textarea id="gp-addr" rows="2" class="w-full mt-1 p-2">' + esc(gstProf.address) + '</textarea></div>' +
+                  '<div><label class="font-semibold">Bank Name</label><input id="gp-bname" value="' + esc(gstProf.bank_name) + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div><label class="font-semibold">Bank A/c No</label><input id="gp-bac" value="' + esc(gstProf.bank_ac_no) + '" class="w-full mt-1 p-2 font-mono" /></div>' +
+                  '<div><label class="font-semibold">IFSC Code</label><input id="gp-ifsc" value="' + esc(gstProf.bank_ifsc) + '" class="w-full mt-1 p-2 uppercase font-mono" /></div>' +
+                  '<div><label class="font-semibold">Branch</label><input id="gp-branch" value="' + esc(gstProf.bank_branch) + '" class="w-full mt-1 p-2" /></div>' +
+                  '<div class="sm:col-span-2"><label class="font-semibold">Invoice Terms</label><input id="gp-terms" value="' + esc(gstProf.terms) + '" class="w-full mt-1 p-2" /></div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="flex flex-wrap justify-between items-center gap-2 pt-2">' +
+              '<div class="flex flex-wrap gap-2">' +
+                '<button id="btn-prev-memo" type="button" class="surface-muted px-3 py-2 rounded-lg font-semibold hover:border-indigo-400">Preview Sample Memo</button>' +
+                '<button id="btn-prev-gst" type="button" class="surface-muted px-3 py-2 rounded-lg font-semibold hover:border-indigo-400">Preview Sample GST Bill</button>' +
+              '</div>' +
+              '<button id="btn-save-profile" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2 rounded-lg">Save Profiles &amp; Settings</button>' +
+            '</div>';
+
+          const collectProfile = function () {
+            const nextGst = {
+              legal_name: document.getElementById('gp-legal').value.trim(),
+              trade_name: document.getElementById('gp-trade').value.trim(),
+              tagline: gstProf.tagline || '',
+              gstin: document.getElementById('gp-gstin').value.trim().toUpperCase(),
+              address: document.getElementById('gp-addr').value.trim(),
+              phone: document.getElementById('gp-phone').value.trim(),
+              email: document.getElementById('gp-email').value.trim(),
+              state_name: document.getElementById('gp-state').value.trim() || 'Karnataka',
+              state_code: document.getElementById('gp-scode').value.trim() || '29',
+              bank_name: document.getElementById('gp-bname').value.trim(),
+              bank_ac_no: document.getElementById('gp-bac').value.trim(),
+              bank_ifsc: document.getElementById('gp-ifsc').value.trim().toUpperCase(),
+              bank_branch: document.getElementById('gp-branch').value.trim(),
+              terms: document.getElementById('gp-terms').value.trim(),
+              signatory: gstProf.signatory || 'Authorised Signatory'
+            };
+            return {
+              shop_name: document.getElementById('s-shop-name').value.trim() || 'VTEL',
+              shop_phone: document.getElementById('s-shop-phone').value.trim(),
+              print_header_tagline: document.getElementById('s-tagline').value.trim(),
+              shop_address: document.getElementById('s-addr').value.trim(),
+              print_footer_note: document.getElementById('s-footer').value.trim(),
+              memo_footer_text: document.getElementById('s-footer').value.trim(),
+              gst_filing_lock_date: document.getElementById('s-lock-date').value || null,
+              show_prev_bal_counter: document.getElementById('s-prev-bal').checked,
+              pin_counter: document.getElementById('s-pin-counter').value.trim() || '1111',
+              pin_accountant: document.getElementById('s-pin-acc').value.trim() || '2222',
+              pin_delegate: document.getElementById('s-pin-del').value.trim() || '3333',
+              pin_admin: document.getElementById('s-pin-admin').value.trim() || '1234',
+              shop_gstin: nextGst.gstin,
+              shop_state_code: nextGst.state_code,
+              gst_print_profile: nextGst
+            };
+          };
+
+          document.getElementById('btn-save-profile')?.addEventListener('click', async function () {
+            try {
+              await persistSettings(collectProfile());
+              renderHeaderControls(session);
+              alert('Shop & GST Print Profiles saved!');
+            } catch (err) {
+              alert('Save error: ' + err.message);
+            }
+          });
+
+          document.getElementById('btn-prev-memo')?.addEventListener('click', async function () {
+            try {
+              const pr = await import('./prints/thermal-80mm.js');
+              const memoFn = pr.buildCounterMemoHtml || pr.build80mmCounterMemoHtml || pr.renderCounterMemoHtml;
+              const tmpSettings = Object.assign({}, appSettings, collectProfile());
+              const sampleInv = { invoice_no: 'MEMO-TEST-001', customer_name: 'Walk-in Demo', gross_amount: 1000, discount: 100, net_payable: 900, paid_amount: 900, created_at: new Date().toISOString() };
+              const sampleItems = [{ product_name: 'A15 OLED COMBO', qty: 1, unit_price: 1000, subtotal: 1000, unit_disc: 100 }];
+              if (memoFn && pr.triggerPrintHtml) pr.triggerPrintHtml(memoFn(sampleInv, sampleItems, tmpSettings));
+            } catch (err) {
+              alert('Preview error: ' + err.message);
+            }
+          });
+
+          document.getElementById('btn-prev-gst')?.addEventListener('click', async function () {
+            try {
+              const pr = await import('./prints/thermal-80mm.js');
+              const tmpSettings = Object.assign({}, appSettings, collectProfile());
+              const sampleGst = { gst_invoice_no: 'GST/26-27/TEST', invoice_date: new Date().toISOString().slice(0, 10), customer_name: 'Demo Buyer', customer_gstin: '29ABCDE1234F1Z5', place_of_supply: 'Karnataka (29)', taxable_total: 847.46, cgst_total: 76.27, sgst_total: 76.27, igst_total: 0, gst_grand_total: 1000 };
+              const sampleItems = [{ item_description: 'DC 101 Sample Item', hsn_code: '8517', qty: 1, gst_rate: 18, taxable_value: 847.46, cgst_amount: 76.27, sgst_amount: 76.27, igst_amount: 0, line_total: 1000 }];
+              if (pr.buildGstTaxInvoiceHtml && pr.triggerPrintHtml) pr.triggerPrintHtml(pr.buildGstTaxInvoiceHtml(sampleGst, sampleItems, tmpSettings));
+            } catch (err) {
+              alert('Preview error: ' + err.message);
+            }
+          });
+        }
+
+        else if (currentSettingsTab === 'MARGINS') {
+          const catKeys = Object.keys(markup.category_overrides).sort();
+          body.innerHTML =
+            '<div class="section-box space-y-3">' +
+              '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">' +
+                '<div><label class="font-semibold">Calculation Mode</label><select id="mk-mode" class="w-full mt-1 p-2 font-semibold">' +
+                  '<option value="MARKUP_ON_COST"' + (markup.mode !== 'MARGIN_ON_SALE' ? ' selected' : '') + '>Markup % on Cost</option>' +
+                  '<option value="MARGIN_ON_SALE"' + (markup.mode === 'MARGIN_ON_SALE' ? ' selected' : '') + '>Margin % on Selling Price</option>' +
+                '</select></div>' +
+                '<div><label class="font-semibold">Smart Round-Off</label><select id="mk-round" class="w-full mt-1 p-2 font-semibold">' +
+                  '<option value="SMART_50"' + (markup.round_off === 'SMART_50' ? ' selected' : '') + '>Smart (₹1 &lt; ₹50, ₹5 ≥ ₹50)</option>' +
+                  '<option value="NEAREST_1"' + (markup.round_off === 'NEAREST_1' ? ' selected' : '') + '>Nearest ₹1</option>' +
+                  '<option value="NEAREST_5"' + (markup.round_off === 'NEAREST_5' ? ' selected' : '') + '>Nearest ₹5</option>' +
+                  '<option value="NONE"' + (markup.round_off === 'NONE' ? ' selected' : '') + '>Exact (No Rounding)</option>' +
+                '</select></div>' +
+                '<div><label class="font-semibold">Add Category Override</label><div class="flex gap-1.5 mt-1"><input id="mk-new-cat" placeholder="e.g. COMBO" class="flex-1 p-2 uppercase" /><button id="mk-add-cat" type="button" class="bg-indigo-600 text-white px-3 rounded-lg font-bold">+ Add</button></div></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="table-shell overflow-x-auto">' +
+              '<table class="text-xs text-left">' +
+                '<thead><tr><th>Tier Key</th><th>Display Name</th><th class="w-28 text-right">Default %</th></tr></thead>' +
+                '<tbody>' + tierKeys.map(function (tk) {
+                  return '<tr><td class="font-mono font-bold">' + tk + '</td>' +
+                    '<td><input data-tk="' + tk + '" class="mk-label w-full p-1.5" value="' + esc(priceNames[tk] || tk) + '" /></td>' +
+                    '<td class="text-right"><input data-tk="' + tk + '" type="number" step="0.5" class="mk-def w-24 text-right p-1.5 font-bold" value="' + esc(markup.default_pct[tk] ?? '') + '" placeholder="blank" /></td></tr>';
+                }).join('') + '</tbody>' +
+              '</table>' +
+            '</div>' +
+            '<div class="table-shell overflow-x-auto">' +
+              '<div class="px-3.5 py-2 surface-muted font-bold border-b border-slate-200 dark:border-slate-700">Category Overrides (leave any cell blank for manual price entry on Purchase)</div>' +
+              '<table class="text-xs text-left">' +
+                '<thead><tr><th>Category</th>' + tierKeys.map(function (tk) { return '<th class="text-center">' + esc(tk.replace('TRADE_', 'T-')) + '</th>'; }).join('') + '<th class="text-right">Action</th></tr></thead>' +
+                '<tbody>' + (catKeys.length === 0
+                  ? '<tr><td colspan="8" class="py-4 text-center text-slate-500">No category overrides yet. Add a category above.</td></tr>'
+                  : catKeys.map(function (cat) {
+                    const row = markup.category_overrides[cat] || {};
+                    return '<tr><td class="font-bold">' + esc(cat) + '</td>' +
+                      tierKeys.map(function (tk) {
+                        const v = row[tk];
+                        return '<td class="text-center"><input data-cat="' + esc(cat) + '" data-tk="' + tk + '" type="number" step="0.5" class="mk-ov w-16 text-center p-1" value="' + (v === null || v === undefined ? '' : esc(v)) + '" placeholder="manual" /></td>';
+                      }).join('') +
+                      '<td class="text-right"><button data-cat="' + esc(cat) + '" type="button" class="mk-del surface-muted px-2 py-1 rounded text-rose-700 font-semibold">Delete</button></td></tr>';
+                  }).join('')) + '</tbody>' +
+              '</table>' +
+            '</div>' +
+            '<div class="flex justify-end"><button id="btn-save-margins" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2 rounded-lg">Save Margin % &amp; Tier Names</button></div>';
+
+          document.getElementById('mk-add-cat')?.addEventListener('click', function () {
+            const cat = (document.getElementById('mk-new-cat').value || '').trim().toUpperCase();
+            if (!cat) return;
+            if (!markup.category_overrides[cat]) {
+              markup.category_overrides[cat] = { DEFAULT: null, TRADE_A: null, TRADE_B: null, TRADE_C: null, TRADE_D: null, RETAIL: null };
+            }
+            appSettings.tier_markup_rules = markup;
+            renderAdminSettings(ws, session);
+          });
+          body.querySelectorAll('.mk-del').forEach(function (b) {
+            b.addEventListener('click', function () {
+              delete markup.category_overrides[b.dataset.cat];
+              appSettings.tier_markup_rules = markup;
+              renderAdminSettings(ws, session);
+            });
+          });
+          document.getElementById('btn-save-margins')?.addEventListener('click', async function () {
+            const nextNames = {};
+            body.querySelectorAll('.mk-label').forEach(function (inp) { nextNames[inp.dataset.tk] = inp.value.trim() || inp.dataset.tk; });
+            const nextDef = {};
+            body.querySelectorAll('.mk-def').forEach(function (inp) {
+              nextDef[inp.dataset.tk] = inp.value.trim() === '' ? null : Number(inp.value);
+            });
+            const nextOv = JSON.parse(JSON.stringify(markup.category_overrides || {}));
+            body.querySelectorAll('.mk-ov').forEach(function (inp) {
+              if (!nextOv[inp.dataset.cat]) nextOv[inp.dataset.cat] = {};
+              nextOv[inp.dataset.cat][inp.dataset.tk] = inp.value.trim() === '' ? null : Number(inp.value);
+            });
+            const nextMarkup = {
+              mode: document.getElementById('mk-mode').value,
+              round_off: document.getElementById('mk-round').value,
+              default_pct: nextDef,
+              category_overrides: nextOv
+            };
+            try {
+              await persistSettings({ price_list_names: nextNames, tier_markup_rules: nextMarkup });
+              alert('Price list names & category margin rules saved!');
+            } catch (err) {
+              alert('Save error: ' + err.message);
+            }
+          });
+        }
+
+        else if (currentSettingsTab === 'ACCESS') {
+          const rolePerms = JSON.parse(JSON.stringify(appSettings.role_feature_permissions || {}));
+          const activeSet = new Set(Array.isArray(rolePerms[accessRoleTab])
+            ? rolePerms[accessRoleTab]
+            : featureCatalog.filter(function (f) { return f.defaultRoles.includes(accessRoleTab); }).map(function (f) { return f.key; })
+          );
+          const q = accessSearch.trim().toLowerCase();
+          const filtered = featureCatalog.filter(function (f) {
+            return !q || (f.label + ' ' + f.moduleLabel + ' ' + f.key).toLowerCase().includes(q);
+          });
+
+          body.innerHTML =
+            '<div class="section-box flex flex-wrap items-center justify-between gap-2">' +
+              '<div class="flex flex-wrap gap-1.5">' +
+                ['COUNTER', 'ACCOUNTANT', 'DELEGATE_ACCOUNTANT'].map(function (rk) {
+                  return '<button type="button" data-rk="' + rk + '" class="acc-role-btn px-3 py-1.5 rounded-lg font-semibold border ' +
+                    (accessRoleTab === rk ? 'bg-indigo-600 text-white border-indigo-600' : 'surface-card') + '">' + rk + '</button>';
+                }).join('') +
+              '</div>' +
+              '<div class="flex flex-wrap gap-1.5 items-center">' +
+                '<input id="acc-q" value="' + esc(accessSearch) + '" placeholder="Search feature..." class="px-2.5 py-1.5 text-xs w-44" />' +
+                '<button id="acc-sel-all" type="button" class="surface-card px-2.5 py-1.5 rounded font-semibold">Select All</button>' +
+                '<button id="acc-clear" type="button" class="surface-card px-2.5 py-1.5 rounded font-semibold">Clear</button>' +
+                '<button id="acc-reset" type="button" class="surface-card px-2.5 py-1.5 rounded font-semibold text-amber-700">Defaults</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[48vh] overflow-y-auto p-1">' +
+              filtered.map(function (f) {
+                return '<label class="flex items-start gap-2 section-box cursor-pointer hover:border-indigo-400">' +
+                  '<input type="checkbox" class="acc-chk mt-0.5" value="' + esc(f.key) + '"' + (activeSet.has(f.key) ? ' checked' : '') + ' />' +
+                  '<div><div class="font-semibold">' + esc(f.label) + '</div><div class="text-[10px] text-slate-500">' + esc(f.moduleLabel) + ' • <code>' + esc(f.key) + '</code></div></div>' +
+                '</label>';
+              }).join('') +
+            '</div>' +
+            '<div class="flex justify-end"><button id="btn-save-access" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2 rounded-lg">Save Access Rights for ' + accessRoleTab + '</button></div>';
+
+          body.querySelectorAll('.acc-role-btn').forEach(function (b) {
+            b.addEventListener('click', function () { accessRoleTab = b.dataset.rk; renderAdminSettings(ws, session); });
+          });
+          document.getElementById('acc-q')?.addEventListener('input', function (e) {
+            accessSearch = e.target.value; renderAdminSettings(ws, session);
+            const inp = document.getElementById('acc-q'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+          });
+          document.getElementById('acc-sel-all')?.addEventListener('click', function () {
+            body.querySelectorAll('.acc-chk').forEach(function (c) { c.checked = true; });
+          });
+          document.getElementById('acc-clear')?.addEventListener('click', function () {
+            body.querySelectorAll('.acc-chk').forEach(function (c) { c.checked = false; });
+          });
+          document.getElementById('acc-reset')?.addEventListener('click', function () {
+            rolePerms[accessRoleTab] = featureCatalog.filter(function (f) { return f.defaultRoles.includes(accessRoleTab); }).map(function (f) { return f.key; });
+            appSettings.role_feature_permissions = rolePerms;
+            renderAdminSettings(ws, session);
+          });
+          document.getElementById('btn-save-access')?.addEventListener('click', async function () {
+            const checked = Array.from(body.querySelectorAll('.acc-chk:checked')).map(function (c) { return c.value; });
+            rolePerms[accessRoleTab] = checked;
+            try {
+              await persistSettings({ role_feature_permissions: rolePerms });
+              alert('Access rights saved for ' + accessRoleTab + '!');
+            } catch (err) {
+              alert('Save error: ' + err.message);
+            }
+          });
+        }
+
+        else {
+          body.innerHTML =
+            '<div class="flex flex-wrap justify-between items-center gap-2 section-box">' +
+              '<div><div class="font-bold text-sm">Remote Security Kill Switch</div><div class="text-[11px] text-slate-500">Immediately logs out active sessions across all devices.</div></div>' +
+              '<button id="btn-kill-all" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-4 py-2 rounded-lg">Force Logout All Devices</button>' +
+            '</div>' +
+            '<div id="adm-twofa-mount"></div>' +
+            '<div id="adm-matrix-mount"></div>' +
+            '<div class="flex justify-end pt-3 border-t border-slate-200 dark:border-slate-700">' +
+              '<button id="btn-sandbox-reset" type="button" class="bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 px-3.5 py-2 rounded-lg font-semibold">Reset Trial Sandbox Data</button>' +
+            '</div>';
+
+          document.getElementById('btn-kill-all')?.addEventListener('click', async function () {
+            if (!confirm('Force logout active sessions on all devices immediately?')) return;
+            try {
+              await supaRest('rpc/force_logout_all_devices', { method: 'POST', body: { p_actor_role: 'ADMIN' } });
+              alert('Global logout kill switch triggered!');
+            } catch (err) {
+              alert('Kill switch error: ' + err.message);
+            }
+          });
+
+          document.getElementById('btn-sandbox-reset')?.addEventListener('click', async function () {
+            if (!confirm('Clear all test invoices, ledgers, and vouchers while keeping catalog & customers?')) return;
+            try {
+              if (typeof setMod.executeTrialSandboxReset === 'function') await setMod.executeTrialSandboxReset();
+              alert('Trial Sandbox Reset Complete!');
+            } catch (err) {
+              alert('Reset error: ' + err.message);
+            }
+          });
+
+          try {
+            const tfa = await import('./ui/twofa-setup.js');
+            if (typeof tfa.renderTwoFaSetupPanel === 'function') {
+              tfa.renderTwoFaSetupPanel(document.getElementById('adm-twofa-mount'), {
+                appSettings: appSettings,
+                onSettingsUpdated: function (u) { appSettings = Object.assign({}, appSettings, u); }
+              });
+            }
+          } catch (e) {}
+
+          try {
+            const bb = await import('./ui/batch-b-workspace.js');
+            if (typeof bb.renderAdminBatchBSettingsPanel === 'function') {
+              await bb.renderAdminBatchBSettingsPanel(document.getElementById('adm-matrix-mount'), {
+                appSettings: appSettings,
+                onSettingsUpdated: function (u) { appSettings = Object.assign({}, appSettings, u); }
+              });
+            }
+          } catch (e) {}
+        }
+      }
+
+      // --- MODULE ROUTER ---
+      async function renderActiveModule(modId, opts) {
+        const options = opts || {};
+        currentModule = modId;
+        updateNavStyles(modId);
+        const ws = document.getElementById('workspace');
+        const session = readSession();
+        if (!session || !ws) return showPinScreen('');
+
+        ws.innerHTML = '<div class="surface-card rounded-xl p-6 text-xs text-slate-500">Loading module...</div>';
+        const onNavigate = function (nextMod, nextOpts) { renderActiveModule(nextMod, nextOpts); };
+        const onSettingsUpdated = function (u) {
+          appSettings = Object.assign({}, appSettings, u);
+          renderHeaderControls(session);
+        };
+
+        try {
+          if (modId === 'pos') {
+            const m = await import('./ui/pos-view.js');
+            await m.renderPosWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              catalog: catalog,
+              refreshCatalog: function () { return refreshCatalog(session.role); },
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'stock') {
+            const m = await import('./ui/stock-purchase-view.js');
+            await m.renderStockPurchaseWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              catalog: catalog,
+              scope: 'stock',
+              initialTab: options.initialTab || 'items',
+              refreshCatalog: function () { return refreshCatalog(session.role); },
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'purchase') {
+            const m = await import('./ui/stock-purchase-view.js');
+            await m.renderStockPurchaseWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              catalog: catalog,
+              scope: 'purchase',
+              initialTab: options.initialTab || 'purchase',
+              refreshCatalog: function () { return refreshCatalog(session.role); },
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'godowns') {
+            const m = await import('./ui/batch-b-workspace.js');
+            await m.renderGodownReorderWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              catalog: catalog,
+              refreshCatalog: function () { return refreshCatalog(session.role); },
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'accounts') {
+            const m = await import('./ui/accounts-daybook-view.js');
+            await m.renderAccountsDayBookWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              catalog: catalog,
+              bookScope: getEffectiveScope(session),
+              activeFy: appSettings.active_fy,
+              initialTab: options.initialTab || 'DAYBOOK',
+              refreshCatalog: function () { return refreshCatalog(session.role); },
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'reports') {
+            const m = await import('./ui/batch-b-workspace.js');
+            await m.renderCorporateReportsWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              bookScope: getEffectiveScope(session),
+              activeFy: appSettings.active_fy,
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'gst-register') {
+            const m = await import('./ui/gst-workspace.js');
+            await m.renderGstWorkspace(ws, {
+              session: session,
+              appSettings: appSettings,
+              catalog: catalog,
+              activeFy: appSettings.active_fy,
+              onSettingsUpdated: onSettingsUpdated,
+              onNavigate: onNavigate
+            });
+          } else if (modId === 'settings') {
+            await renderAdminSettings(ws, session);
+          }
+        } catch (err) {
+          ws.innerHTML =
+            '<div class="surface-card rounded-xl p-6 text-xs border-2 border-rose-300 dark:border-rose-800 space-y-2">' +
+              '<div class="font-bold text-rose-600 text-sm">Could not load module: ' + esc(modId) + '</div>' +
+              '<pre class="surface-muted p-3 rounded overflow-x-auto text-[11px]">' + esc(err && err.stack ? err.stack : err) + '</pre>' +
+            '</div>';
+        }
+      }
+
+      // Restore existing session automatically on reload
+      const existing = readSession();
+      if (existing && existing.role) {
+        bootWorkspace(existing);
+      } else {
+        setTimeout(function () { document.getElementById('pin-input')?.focus(); }, 60);
+      }
+    })();
+  </script>
+</body>
+</html>
