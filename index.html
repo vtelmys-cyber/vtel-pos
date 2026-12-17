@@ -100,7 +100,10 @@
     /* Consistent Input, Select & Textarea Framing Across All Workspaces */
     #workspace input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
     #workspace select,
-    #workspace textarea {
+    #workspace textarea,
+    #global-modal input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+    #global-modal select,
+    #global-modal textarea {
       background-color: var(--bg-surface);
       color: var(--text-primary);
       border: 1px solid var(--border-strong);
@@ -108,7 +111,10 @@
     }
     #workspace input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):focus,
     #workspace select:focus,
-    #workspace textarea:focus {
+    #workspace textarea:focus,
+    #global-modal input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):focus,
+    #global-modal select:focus,
+    #global-modal textarea:focus {
       outline: none;
       border-color: var(--accent-primary);
       box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.2);
@@ -117,7 +123,7 @@
 </head>
 <body class="min-h-screen font-sans antialiased selection:bg-indigo-100 selection:text-indigo-900">
 
-  <!-- PIN + OPTIONAL 2FA LOGIN OVERLAY -->
+  <!-- PIN + 2FA LOGIN OVERLAY -->
   <div id="pin-screen" class="fixed inset-0 bg-slate-200/90 dark:bg-slate-950 flex items-center justify-center z-50 p-4">
     <div class="surface-card rounded-2xl p-8 w-full max-w-sm shadow-xl text-center border-2 border-slate-300 dark:border-slate-700">
       <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 mb-3">
@@ -125,48 +131,55 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
       </div>
-      <div class="text-xl font-bold tracking-tight">VTEL POS</div>
+      <div class="text-xl font-bold tracking-tight">VTEL POS <span class="text-[10px] font-semibold text-slate-400 align-middle">v2.0</span></div>
       <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter Operator PIN to Unlock Workspace</p>
 
       <input id="pin-input" type="password" maxlength="6" placeholder="••••" autofocus
+        onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
         class="mt-5 w-full text-center text-2xl tracking-[0.5em] surface-muted border-2 border-slate-300 dark:border-slate-600 rounded-xl py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
 
       <div id="totp-box" class="hidden mt-3">
-        <input id="totp-input" type="text" maxlength="6" placeholder="6-Digit Authenticator 2FA Code"
-          class="w-full text-center text-sm tracking-[0.3em] surface-muted border border-amber-400 rounded-xl py-2.5 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        <input id="totp-input" type="text" maxlength="6" inputmode="numeric" placeholder="6-Digit Authenticator 2FA Code"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();window.__vtelUnlock();}"
+          class="w-full text-center text-base tracking-[0.35em] surface-muted border border-amber-400 rounded-xl py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500" />
       </div>
 
-      <button id="pin-submit" type="button" class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition">
+      <button id="pin-submit" type="button" onclick="window.__vtelUnlock()"
+        class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-xl shadow-sm transition cursor-pointer">
         Unlock System
       </button>
-      <p id="pin-error" class="text-rose-600 dark:text-rose-400 text-xs mt-3 hidden font-medium"></p>
+      <p id="pin-error" class="text-rose-600 dark:text-rose-400 text-xs mt-3 hidden font-medium break-words"></p>
     </div>
   </div>
 
   <!-- MAIN APPLICATION SHELL -->
   <div id="app-shell" class="hidden flex flex-col min-h-screen">
     <header class="surface-card border-x-0 border-t-0 border-b border-slate-300 dark:border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2.5">
         <div class="flex items-center gap-2">
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20"></span>
-          <span class="font-bold text-base tracking-tight" id="header-shop-name">VTEL Spares & Service</span>
+          <span class="font-bold text-base tracking-tight" id="header-shop-name">VTEL</span>
         </div>
         <span id="role-badge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"></span>
+        <!-- Admin-only 3-Way Book Scope Toggle & FY Selector / Accountant locked pill -->
+        <div id="header-scope-wrap" class="flex flex-wrap items-center gap-1.5"></div>
       </div>
-      <div class="flex items-center gap-2 text-xs">
-        <span id="net-status" class="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-semibold">Online</span>
-        <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 font-semibold">0 Queued</span>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
         <button id="btn-install-pwa" type="button" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 rounded-lg font-medium transition">
           Install App
         </button>
-        <button id="btn-theme-toggle" type="button" title="Switch Daylight / Midnight Theme"
+        <span id="net-status" class="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-semibold">Online</span>
+        <span id="outbox-badge" class="hidden px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 font-semibold">0 Queued</span>
+        <button id="btn-theme-toggle" type="button" onclick="window.__vtelToggleTheme()" title="Switch Daylight / Midnight Theme"
           class="surface-muted hover:border-indigo-400 px-2.5 py-1.5 rounded-lg font-medium inline-flex items-center gap-1.5 transition">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
           </svg>
           <span id="theme-label">Midnight</span>
         </button>
-        <button id="btn-logout" type="button" class="surface-muted hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 px-3 py-1.5 rounded-lg font-semibold transition">
+        <button id="btn-logout" type="button" onclick="window.__vtelLogout()"
+          class="surface-muted hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 px-3 py-1.5 rounded-lg font-semibold transition">
           Switch Role / Lock
         </button>
       </div>
@@ -176,8 +189,8 @@
     <main id="workspace" class="flex-1 p-3 md:p-4 max-w-[1440px] w-full mx-auto"></main>
   </div>
 
-  <!-- REUSABLE MODAL OVERLAY FOR VIEW / EDIT / VOID ACTIONS -->
-  <div id="global-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-2xs flex items-center justify-center z-50 p-4">
+  <!-- REUSABLE MODAL OVERLAY FOR ADD / VIEW / EDIT / VOID ACTIONS -->
+  <div id="global-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center z-[60] p-4">
     <div class="surface-card rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col border-2 border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden">
       <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between bg-slate-50 dark:bg-slate-800/60">
         <h3 id="global-modal-title" class="font-bold text-sm text-indigo-600 dark:text-indigo-400">Details</h3>
@@ -187,664 +200,303 @@
     </div>
   </div>
 
-  <script type="module">
-    // 1. IMMEDIATE THEME & LOGIN LISTENER SETUP
-    const savedTheme = localStorage.getItem('vtel_ui_theme') || 'light';
-    if (savedTheme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
+  <script>
+    (function () {
+      const SUPABASE_URL = 'https://dmmqrwucuqwpejdjvymn.supabase.co';
+      const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRtbXFyd3VjdXF3cGVqZGp2eW1uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyNzc5MjYsImV4cCI6MjExMTg1MzkyNn0.o6dkLp7l6jxQXFoS7mhzvOuMrepyhCA0vHcmbpZGNZk';
+      const SESSION_KEY = 'vtel_active_session';
+      window.__vtelMemSession = null;
 
-    const updateThemeButton = () => {
-      const isDark = document.documentElement.classList.contains('dark');
-      const lbl = document.getElementById('theme-label');
-      if (lbl) lbl.textContent = isDark ? 'Daylight' : 'Midnight';
-    };
-    updateThemeButton();
-
-    document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
-      document.documentElement.classList.toggle('dark');
-      localStorage.setItem('vtel_ui_theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light');
-      updateThemeButton();
-    });
-
-    // Global Modal Helpers (exposed for all workspace modules)
-    window.vtelOpenModal = (title, bodyHtml) => {
-      document.getElementById('global-modal-title').textContent = title;
-      document.getElementById('global-modal-body').innerHTML = bodyHtml;
-      document.getElementById('global-modal').classList.remove('hidden');
-    };
-    window.vtelCloseModal = () => {
-      document.getElementById('global-modal').classList.add('hidden');
-    };
-    document.getElementById('global-modal-close')?.addEventListener('click', window.vtelCloseModal);
-    document.getElementById('global-modal')?.addEventListener('click', (e) => {
-      if (e.target.id === 'global-modal') window.vtelCloseModal();
-    });
-
-    // Optional PWA Service Worker & Install Prompt
-    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
-    let deferredInstallPrompt = null;
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      deferredInstallPrompt = e;
-      document.getElementById('btn-install-pwa')?.classList.remove('hidden');
-    });
-    document.getElementById('btn-install-pwa')?.addEventListener('click', async () => {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice;
-      deferredInstallPrompt = null;
-      document.getElementById('btn-install-pwa').classList.add('hidden');
-    });
-
-    const showPinError = (msg) => {
-      const errEl = document.getElementById('pin-error');
-      if (!errEl) return;
-      if (msg) {
-        errEl.textContent = msg;
-        errEl.classList.remove('hidden');
-      } else {
-        errEl.classList.add('hidden');
-      }
-    };
-
-    const SESSION_KEY = 'vtel_active_session';
-    const FALLBACK_ROLES = {
-      '1111': { role: 'COUNTER', permissions: ['pos', 'stock', 'godowns', 'gst-register'] },
-      '2222': { role: 'ACCOUNTANT', permissions: ['gst-register', 'accounts'] },
-      '3333': { role: 'DELEGATE_ACCOUNTANT', permissions: ['pos', 'stock', 'godowns', 'purchase', 'accounts', 'gst-register', 'reports'] },
-      '1234': { role: 'ADMIN', permissions: ['*'] }
-    };
-
-    const MODULES = [
-      { id: 'pos', label: 'Counter POS' },
-      { id: 'stock', label: 'Items & Stock Audit' },
-      { id: 'godowns', label: 'Godowns & Reorder' },
-      { id: 'purchase', label: 'Purchases & Bill Edits' },
-      { id: 'accounts', label: 'Day Book, Ledger & Excel' },
-      { id: 'reports', label: 'Business Health Reports' },
-      { id: 'gst-register', label: 'Saved GST Invoices' },
-      { id: 'settings', label: 'Admin Settings' }
-    ];
-
-    let appSettings = { shop_name: 'VTEL Spares & Service' };
-    let catalog = [];
-    let stopAutoLock = null;
-
-    function getActiveSession() {
-      try {
-        const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-        return raw ? JSON.parse(raw) : null;
-      } catch {
-        return null;
-      }
-    }
-
-    function canAccess(session, modId) {
-      if (!session || !session.role) return false;
-      if (session.role === 'ADMIN') return true;
-      if (modId === 'settings') return false;
-      if (session.role === 'COUNTER') {
-        return ['pos', 'stock', 'godowns', 'gst-register'].includes(modId);
-      }
-      if (session.role === 'ACCOUNTANT') {
-        return ['gst-register', 'accounts'].includes(modId);
-      }
-      if (session.role === 'DELEGATE_ACCOUNTANT') {
-        const perms = Array.isArray(session.permissions) ? session.permissions : FALLBACK_ROLES['3333'].permissions;
-        return (
-          perms.includes(modId) ||
-          (modId === 'accounts' && (perms.includes('ledger') || perms.includes('gst-accounts')))
-        );
-      }
-      return false;
-    }
-
-    const showPinScreen = (msg = '') => {
-      if (stopAutoLock) { try { stopAutoLock(); } catch {} stopAutoLock = null; }
-      document.getElementById('app-shell').classList.add('hidden');
-      document.getElementById('pin-screen').classList.remove('hidden');
-      showPinError(msg);
-      setTimeout(() => document.getElementById('pin-input')?.focus(), 50);
-    };
-
-    const handleLogin = async () => {
-      const btn = document.getElementById('pin-submit');
-      const pin = String(document.getElementById('pin-input').value || '').trim();
-      const totp = String(document.getElementById('totp-input').value || '').trim();
-
-      if (!pin) {
-        showPinError('Please enter your PIN.');
-        return;
+      function esc(val) {
+        return String(val ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
       }
 
-      btn.disabled = true;
-      btn.textContent = 'Unlocking...';
-      showPinError('');
-
-      try {
-        let authRes = null;
-        try {
-          const authMod = await import('./core/auth.js');
-          if (typeof authMod.loginWithPin === 'function') {
-            authRes = await authMod.loginWithPin(pin, totp);
-          }
-        } catch (authErr) {
-          console.warn('core/auth.js fallback triggered:', authErr);
-        }
-
-        if (!authRes) {
-          const fb = FALLBACK_ROLES[pin];
-          if (fb) {
-            authRes = { valid: true, role: fb.role, permissions: fb.permissions };
-            sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ...authRes, loginAt: Date.now() }));
-          } else {
-            authRes = { valid: false, error: 'Invalid PIN. Please try again.' };
-          }
-        }
-
-        if (authRes.requires2FA) {
-          document.getElementById('totp-box').classList.remove('hidden');
-          document.getElementById('totp-input').focus();
-          showPinError(authRes.error || 'Enter 6-digit Authenticator 2FA code.');
-          return;
-        }
-
-        if (!authRes.valid) {
-          showPinError(authRes.error || 'Invalid PIN. Please try again.');
-          return;
-        }
-
-        if (!getActiveSession()) {
-          sessionStorage.setItem(
-            SESSION_KEY,
-            JSON.stringify({ role: authRes.role, permissions: authRes.permissions || [], loginAt: Date.now() })
-          );
-        }
-
-        document.getElementById('pin-input').value = '';
-        document.getElementById('totp-input').value = '';
-        document.getElementById('totp-box').classList.add('hidden');
-        await bootWorkspace(getActiveSession() || authRes);
-      } catch (err) {
-        console.error('Login error:', err);
-        showPinError(`Login error: ${err.message}`);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Unlock System';
+      function sanitizeBrand(val, fallback) {
+        const s = String(val || '').trim();
+        if (!s) return fallback || 'VTEL';
+        return s.replace(/mobix/gi, 'VTEL');
       }
-    };
 
-    document.getElementById('pin-submit').addEventListener('click', handleLogin);
-    document.getElementById('pin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
-    document.getElementById('totp-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
-
-    document.getElementById('btn-logout').addEventListener('click', async () => {
-      try {
-        const authMod = await import('./core/auth.js');
-        if (typeof authMod.logout === 'function') authMod.logout('MANUAL');
-      } catch {}
-      sessionStorage.removeItem(SESSION_KEY);
-      localStorage.removeItem(SESSION_KEY);
-      showPinScreen();
-    });
-
-    async function refreshCatalog(role) {
-      try {
-        const stockMod = await import('./modules/stock.js');
-        if (typeof stockMod.loadCatalog === 'function') {
-          catalog = await stockMod.loadCatalog(role || 'COUNTER');
-        }
-      } catch (err) {
-        console.warn('Catalog load warning:', err);
-        catalog = [];
-      }
-    }
-
-    async function bootWorkspace(session) {
-      document.getElementById('pin-screen').classList.add('hidden');
-      document.getElementById('app-shell').classList.remove('hidden');
-      document.getElementById('role-badge').textContent = session.role;
-
-      try {
-        const setMod = await import('./modules/settings.js');
-        if (typeof setMod.loadAppSettings === 'function') {
-          appSettings = await setMod.loadAppSettings();
-        }
-      } catch (err) {
-        console.warn('Settings load fallback:', err);
-      }
-      document.getElementById('header-shop-name').textContent = appSettings.shop_name || 'VTEL Spares & Service';
-
-      await refreshCatalog(session.role);
-
-      try {
-        const supaMod = await import('./config/supabase.js');
-        const outboxMod = await import('./core/outbox.js');
-        supaMod.onNetworkChange(async (online) => {
-          const el = document.getElementById('net-status');
-          el.textContent = online ? 'Online' : 'Offline Mode';
-          el.className = online
-            ? 'px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-semibold'
-            : 'px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 font-semibold';
-          if (online && typeof outboxMod.flushOutbox === 'function') await outboxMod.flushOutbox();
-        });
-      } catch {}
-
-      try {
-        const authMod = await import('./core/auth.js');
-        if (typeof authMod.initIdleAutoLock === 'function') {
-          stopAutoLock = authMod.initIdleAutoLock(() => showPinScreen('Session locked due to inactivity or Ctrl+L.'), 15);
-        }
-      } catch {}
-
-      const allowed = MODULES.filter((m) => canAccess(session, m.id));
-      const nav = document.getElementById('module-nav');
-      nav.innerHTML = allowed
-        .map(
-          (m) =>
-            `<button data-mod="${m.id}" type="button" class="nav-btn px-3 py-1.5 rounded-lg font-medium border border-transparent transition">${m.label}</button>`
-        )
-        .join('');
-
-      nav.querySelectorAll('.nav-btn').forEach((btn) => {
-        btn.addEventListener('click', () => renderActiveModule(btn.dataset.mod));
-      });
-
-      if (allowed.length > 0) {
-        await renderActiveModule(allowed[0].id);
-      }
-    }
-
-    function updateActiveNavStyle(modId) {
-      document.querySelectorAll('#module-nav .nav-btn').forEach((btn) => {
-        if (btn.dataset.mod === modId) {
-          btn.className =
-            'nav-btn px-3 py-1.5 rounded-lg font-semibold bg-indigo-600 text-white border border-indigo-600 shadow-2xs transition';
+      function showPinError(msg) {
+        const el = document.getElementById('pin-error');
+        if (!el) return;
+        if (msg) {
+          el.textContent = msg;
+          el.classList.remove('hidden');
         } else {
-          btn.className =
-            'nav-btn px-3 py-1.5 rounded-lg font-medium bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:border-indigo-400 transition';
+          el.classList.add('hidden');
         }
-      });
-    }
+      }
 
-    async function renderGstRegister(ws, session) {
-      const { loadSavedGstInvoices, generateGstr1Csv } = await import('./modules/gst-accounts.js');
-      const { buildGstTaxInvoiceHtml, triggerPrintHtml } = await import('./prints/thermal-80mm.js');
-      const { supabase, isConfigured } = await import('./config/supabase.js');
-      const canModify = ['ADMIN', 'ACCOUNTANT', 'DELEGATE_ACCOUNTANT'].includes(session.role);
-
-      let allInvoices = await loadSavedGstInvoices();
-      let query = '';
-
-      const drawTable = () => {
-        const filtered = allInvoices.filter((inv) => {
-          if (!query) return true;
-          const hay = `${inv.gst_invoice_no} ${inv.customer_name} ${inv.customer_gstin || ''}`.toLowerCase();
-          return hay.includes(query.toLowerCase());
-        });
-
-        ws.innerHTML = `
-          <div class="surface-card rounded-xl p-5 space-y-4">
-            <div class="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
-              <div>
-                <h2 class="font-bold text-base text-indigo-600 dark:text-indigo-400">Saved GST Invoices Register (On-Demand Tax Print)</h2>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400">Inspect, edit metadata, void, or print statutory GST tax invoices.</p>
-              </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <input id="gst-reg-search" type="text" value="${query}" placeholder="Search GST No / Customer / GSTIN..." class="px-3 py-1.5 text-xs w-64" />
-                <button id="btn-export-gstr1" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-3.5 py-1.5 rounded-lg text-xs">Export GSTR-1 CSV</button>
-              </div>
-            </div>
-
-            <div class="table-shell overflow-x-auto">
-              <table class="text-xs text-left tabular-nums">
-                <thead>
-                  <tr>
-                    <th>GST Invoice No</th>
-                    <th>Date</th>
-                    <th>Customer</th>
-                    <th>GSTIN</th>
-                    <th class="text-right">Taxable</th>
-                    <th class="text-right">Grand Total</th>
-                    <th>Status</th>
-                    <th class="text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${
-                    filtered.length === 0
-                      ? `<tr><td colspan="8" class="py-8 text-center text-slate-500">No saved GST invoices found.</td></tr>`
-                      : filtered
-                          .map((inv) => {
-                            const isVoid = inv.status === 'VOID';
-                            return `
-                            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/50 ${isVoid ? 'opacity-60' : ''}">
-                              <td class="font-semibold">${inv.gst_invoice_no}</td>
-                              <td>${String(inv.invoice_date || inv.created_at || '').slice(0, 10)}</td>
-                              <td>${inv.customer_name || 'B2C'}</td>
-                              <td>${inv.customer_gstin || 'B2C'}</td>
-                              <td class="text-right">₹${Number(inv.taxable_total || 0).toFixed(2)}</td>
-                              <td class="text-right font-bold">₹${Number(inv.gst_grand_total || 0).toFixed(2)}</td>
-                              <td>
-                                <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                  isVoid
-                                    ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
-                                    : 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
-                                }">${inv.status || 'ACTIVE'}</span>
-                              </td>
-                              <td class="text-right whitespace-nowrap space-x-1">
-                                <button data-id="${inv.id}" type="button" class="gst-view surface-muted px-2 py-1 rounded font-semibold hover:border-indigo-400">View</button>
-                                ${
-                                  canModify && !isVoid
-                                    ? `<button data-id="${inv.id}" type="button" class="gst-edit surface-muted px-2 py-1 rounded font-semibold text-amber-700 dark:text-amber-300 hover:border-amber-400">Edit</button>
-                                       <button data-id="${inv.id}" type="button" class="gst-void surface-muted px-2 py-1 rounded font-semibold text-rose-700 dark:text-rose-300 hover:border-rose-400">Delete</button>`
-                                    : ''
-                                }
-                                <button data-id="${inv.id}" type="button" class="gst-print bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded font-semibold">Print</button>
-                              </td>
-                            </tr>`;
-                          })
-                          .join('')
-                  }
-                </tbody>
-              </table>
-            </div>
-          </div>`;
-
-        document.getElementById('gst-reg-search')?.addEventListener('input', (e) => {
-          query = e.target.value;
-          drawTable();
-          const inp = document.getElementById('gst-reg-search');
-          inp?.focus();
-          inp?.setSelectionRange(inp.value.length, inp.value.length);
-        });
-
-        document.getElementById('btn-export-gstr1')?.addEventListener('click', () => {
-          const csv = generateGstr1Csv(allInvoices);
-          const blob = new Blob([csv], { type: 'text/csv' });
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = `GSTR1_VTEL_${new Date().toISOString().slice(0, 10)}.csv`;
-          a.click();
-        });
-
-        ws.querySelectorAll('.gst-print').forEach((btn) =>
-          btn.addEventListener('click', () => {
-            const inv = allInvoices.find((x) => String(x.id) === String(btn.dataset.id));
-            if (inv) triggerPrintHtml(buildGstTaxInvoiceHtml(inv, inv.gst_invoice_items || [], appSettings));
-          })
-        );
-
-        ws.querySelectorAll('.gst-view').forEach((btn) =>
-          btn.addEventListener('click', () => {
-            const inv = allInvoices.find((x) => String(x.id) === String(btn.dataset.id));
-            if (!inv) return;
-            const items = inv.gst_invoice_items || [];
-            window.vtelOpenModal(
-              `GST Invoice: ${inv.gst_invoice_no}`,
-              `
-              <div class="grid grid-cols-2 gap-3 section-box">
-                <div><span class="text-slate-500">Customer:</span> <strong>${inv.customer_name || 'B2C'}</strong></div>
-                <div><span class="text-slate-500">GSTIN:</span> <strong>${inv.customer_gstin || 'Unregistered'}</strong></div>
-                <div><span class="text-slate-500">Date:</span> <strong>${String(inv.invoice_date || inv.created_at || '').slice(0, 10)}</strong></div>
-                <div><span class="text-slate-500">Status:</span> <strong>${inv.status || 'ACTIVE'}</strong></div>
-              </div>
-              <div class="table-shell">
-                <table class="text-xs text-left tabular-nums">
-                  <thead><tr><th>Item</th><th>HSN</th><th class="text-center">Qty</th><th class="text-right">Taxable</th><th class="text-right">GST</th><th class="text-right">Total</th></tr></thead>
-                  <tbody>
-                    ${items
-                      .map(
-                        (it) => `<tr>
-                          <td>${it.item_description || it.product_name || ''}</td>
-                          <td>${it.hsn_code || '8517'}</td>
-                          <td class="text-center">${it.qty || 1}</td>
-                          <td class="text-right">₹${Number(it.taxable_value || 0).toFixed(2)}</td>
-                          <td class="text-right">₹${Number((it.cgst_amount || 0) + (it.sgst_amount || 0) + (it.igst_amount || 0)).toFixed(2)}</td>
-                          <td class="text-right font-bold">₹${Number(it.line_total || 0).toFixed(2)}</td>
-                        </tr>`
-                      )
-                      .join('')}
-                  </tbody>
-                </table>
-              </div>
-              <div class="flex justify-between items-center pt-2">
-                <div class="font-bold text-sm">Grand Total: ₹${Number(inv.gst_grand_total || 0).toFixed(2)}</div>
-                <button id="modal-gst-print-btn" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Print Tax Invoice</button>
-              </div>`
-            );
-            document.getElementById('modal-gst-print-btn')?.addEventListener('click', () => {
-              triggerPrintHtml(buildGstTaxInvoiceHtml(inv, items, appSettings));
-            });
-          })
-        );
-
-        ws.querySelectorAll('.gst-edit').forEach((btn) =>
-          btn.addEventListener('click', () => {
-            const inv = allInvoices.find((x) => String(x.id) === String(btn.dataset.id));
-            if (!inv) return;
-            const invDate = String(inv.invoice_date || inv.created_at || '').slice(0, 10);
-            if (appSettings.gst_filing_lock_date && invDate <= appSettings.gst_filing_lock_date) {
-              alert(`Period Locked: Invoices on or before ${appSettings.gst_filing_lock_date} cannot be modified.`);
-              return;
-            }
-            window.vtelOpenModal(
-              `Edit GST Invoice Details: ${inv.gst_invoice_no}`,
-              `
-              <div class="space-y-3">
-                <div>
-                  <label class="font-semibold">Customer Name</label>
-                  <input id="edit-gst-cust" value="${inv.customer_name || ''}" class="w-full mt-1 p-2 border border-slate-300 rounded-lg" />
-                </div>
-                <div>
-                  <label class="font-semibold">Customer GSTIN</label>
-                  <input id="edit-gst-gstin" value="${inv.customer_gstin || ''}" placeholder="29XXXXX..." class="w-full mt-1 p-2 border border-slate-300 rounded-lg uppercase" />
-                </div>
-                <div>
-                  <label class="font-semibold">Edit Reason (Audit Trail)</label>
-                  <input id="edit-gst-reason" placeholder="e.g., Corrected customer GSTIN spelling" class="w-full mt-1 p-2 border border-slate-300 rounded-lg" />
-                </div>
-                <button id="save-gst-edit-btn" type="button" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-lg">Save Changes</button>
-              </div>`
-            );
-            document.getElementById('save-gst-edit-btn')?.addEventListener('click', async () => {
-              const reason = document.getElementById('edit-gst-reason').value.trim();
-              if (!reason) return alert('Please enter an edit reason for the audit log.');
-              if (supabase && isConfigured()) {
-                const { error } = await supabase
-                  .from('gst_invoices')
-                  .update({
-                    customer_name: document.getElementById('edit-gst-cust').value.trim(),
-                    customer_gstin: document.getElementById('edit-gst-gstin').value.trim().toUpperCase() || null
-                  })
-                  .eq('id', inv.id);
-                if (error) return alert(error.message);
-              }
-              window.vtelCloseModal();
-              allInvoices = await loadSavedGstInvoices();
-              drawTable();
-            });
-          })
-        );
-
-        ws.querySelectorAll('.gst-void').forEach((btn) =>
-          btn.addEventListener('click', async () => {
-            const inv = allInvoices.find((x) => String(x.id) === String(btn.dataset.id));
-            if (!inv) return;
-            const invDate = String(inv.invoice_date || inv.created_at || '').slice(0, 10);
-            if (appSettings.gst_filing_lock_date && invDate <= appSettings.gst_filing_lock_date) {
-              alert(`Period Locked: Invoices on or before ${appSettings.gst_filing_lock_date} cannot be voided.`);
-              return;
-            }
-            const reason = prompt(`Void GST Invoice ${inv.gst_invoice_no}? Enter mandatory cancellation reason:`);
-            if (!reason || !reason.trim()) return;
-            if (supabase && isConfigured()) {
-              const { error } = await supabase.from('gst_invoices').update({ status: 'VOID' }).eq('id', inv.id);
-              if (error) return alert(error.message);
-            }
-            allInvoices = await loadSavedGstInvoices();
-            drawTable();
-          })
-        );
+      window.onerror = function (msg, src, line) {
+        showPinError('Script error: ' + msg + ' (line ' + line + ')');
       };
 
-      drawTable();
-    }
-
-    async function renderActiveModule(modId) {
-      updateActiveNavStyle(modId);
-      const ws = document.getElementById('workspace');
-      const session = getActiveSession();
-      if (!session) return showPinScreen();
-
+      // Theme setup
       try {
-        if (modId === 'pos') {
-          const { renderPosWorkspace } = await import('./ui/pos-view.js');
-          await renderPosWorkspace(ws, { session, appSettings, catalog, refreshCatalog: () => refreshCatalog(session.role) });
-        } else if (modId === 'stock') {
-          const { renderStockPurchaseWorkspace } = await import('./ui/stock-purchase-view.js');
-          await renderStockPurchaseWorkspace(ws, {
-            session,
-            catalog,
-            refreshCatalog: () => refreshCatalog(session.role),
-            initialTab: 'items',
-            scope: 'stock'
-          });
-        } else if (modId === 'godowns') {
-          const { renderGodownReorderWorkspace } = await import('./ui/batch-b-workspace.js');
-          await renderGodownReorderWorkspace(ws, {
-            session,
-            appSettings,
-            catalog,
-            refreshCatalog: () => refreshCatalog(session.role),
-            onSettingsUpdated: (updated) => { appSettings = updated; }
-          });
-        } else if (modId === 'purchase') {
-          const { renderStockPurchaseWorkspace } = await import('./ui/stock-purchase-view.js');
-          await renderStockPurchaseWorkspace(ws, {
-            session,
-            catalog,
-            refreshCatalog: () => refreshCatalog(session.role),
-            initialTab: 'purchase',
-            scope: 'purchase'
-          });
-        } else if (modId === 'accounts') {
-          const { renderAccountsDayBookWorkspace } = await import('./ui/accounts-daybook-view.js');
-          await renderAccountsDayBookWorkspace(ws, { session, appSettings, initialTab: 'SALES' });
-        } else if (modId === 'reports') {
-          const { renderCorporateReportsWorkspace } = await import('./ui/batch-b-workspace.js');
-          await renderCorporateReportsWorkspace(ws, { appSettings });
-        } else if (modId === 'gst-register') {
-          await renderGstRegister(ws, session);
-        } else if (modId === 'settings') {
-          const setMod = await import('./modules/settings.js');
-          const currentPerms = appSettings.delegate_permissions || [];
-          const permList = setMod.DELEGATE_PERMISSION_CATALOG || [];
-          ws.innerHTML = `
-            <div class="surface-card rounded-xl p-6 max-w-3xl space-y-6 text-xs">
-              <div class="flex justify-between items-center pb-3 border-b border-slate-200 dark:border-slate-700">
-                <div>
-                  <h2 class="font-bold text-lg text-indigo-600 dark:text-indigo-400">Admin Settings, Security & Controls</h2>
-                  <p class="text-[11px] text-slate-500">Configure shop profile, lock dates, delegate role permissions, and 2FA.</p>
-                </div>
-                <button id="btn-force-logout-all" type="button" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg">Force Logout All Devices</button>
-              </div>
-              <div class="section-box grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div><label class="text-slate-600 dark:text-slate-300 font-semibold">Shop Name</label><input id="set-shop-name" value="${appSettings.shop_name || ''}" class="w-full mt-1 p-2" /></div>
-                <div><label class="text-slate-600 dark:text-slate-300 font-semibold">GSTIN</label><input id="set-gstin" value="${appSettings.shop_gstin || ''}" class="w-full mt-1 p-2" /></div>
-                <div><label class="text-slate-600 dark:text-slate-300 font-semibold">GST Filing Lock Date</label><input id="set-lock-date" type="date" value="${appSettings.gst_filing_lock_date || ''}" class="w-full mt-1 p-2" /></div>
-                <div><label class="text-slate-600 dark:text-slate-300 font-semibold">Delegate Accountant PIN</label><input id="set-del-pin" value="${appSettings.pin_delegate || '3333'}" class="w-full mt-1 p-2" /></div>
-              </div>
-              <label class="flex items-center gap-2 section-box cursor-pointer font-medium">
-                <input id="set-prev-bal-counter" type="checkbox" ${appSettings.show_prev_bal_counter ? 'checked' : ''} />
-                <span>Show "Prev Bal" Khata badge to Counter Staff (1111)</span>
-              </label>
-              <div class="section-box">
-                <h3 class="font-bold text-slate-700 dark:text-slate-200 mb-2">Delegate Accountant (PIN 3333) Allowed Modules:</h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  ${permList
-                    .map(
-                      (p) => `
-                    <label class="flex items-center gap-2 surface-card p-2 rounded-lg cursor-pointer">
-                      <input type="checkbox" class="del-perm-chk" value="${p.key}" ${currentPerms.includes(p.key) ? 'checked' : ''} />
-                      <span>${p.label}</span>
-                    </label>`
-                    )
-                    .join('')}
-                </div>
-              </div>
-              <div id="twofa-setup-mount"></div>
-              <div id="batch-b-settings-mount"></div>
-              <div class="flex justify-between items-center pt-4 border-t border-slate-200 dark:border-slate-700">
-                <button id="btn-save-settings" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-4 py-2 rounded-lg">Save Core Settings</button>
-                <button id="btn-sandbox-reset" type="button" class="bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 font-semibold px-3 py-2 rounded-lg">Reset Trial Sandbox Data</button>
-              </div>
-            </div>`;
-
-          try {
-            const { renderTwoFaSetupPanel } = await import('./ui/twofa-setup.js');
-            renderTwoFaSetupPanel(document.getElementById('twofa-setup-mount'), {
-              appSettings,
-              onSettingsUpdated: (updated) => { appSettings = updated; }
-            });
-          } catch {}
-
-          try {
-            const { renderAdminBatchBSettingsPanel } = await import('./ui/batch-b-workspace.js');
-            await renderAdminBatchBSettingsPanel(document.getElementById('batch-b-settings-mount'), {
-              appSettings,
-              onSettingsUpdated: (updated) => { appSettings = updated; }
-            });
-          } catch {}
-
-          document.getElementById('btn-force-logout-all')?.addEventListener('click', async () => {
-            if (confirm('Force logout active sessions on all devices immediately?')) {
-              const authMod = await import('./core/auth.js');
-              await authMod.forceLogoutAllDevices('ADMIN');
-              alert('Global logout kill switch triggered!');
-            }
-          });
-
-          document.getElementById('btn-save-settings')?.addEventListener('click', async () => {
-            const checkedPerms = Array.from(ws.querySelectorAll('.del-perm-chk:checked')).map((c) => c.value);
-            const saved = await setMod.saveAppSettings({
-              shop_name: document.getElementById('set-shop-name').value,
-              shop_gstin: document.getElementById('set-gstin').value,
-              gst_filing_lock_date: document.getElementById('set-lock-date').value || null,
-              pin_delegate: document.getElementById('set-del-pin').value,
-              show_prev_bal_counter: document.getElementById('set-prev-bal-counter').checked,
-              delegate_permissions: checkedPerms
-            });
-            appSettings = { ...appSettings, ...saved };
-            alert('Settings saved!');
-          });
-
-          document.getElementById('btn-sandbox-reset')?.addEventListener('click', async () => {
-            if (confirm('Clear all test invoices, ledgers, and pawn tickets while keeping catalog & customers?')) {
-              await setMod.executeTrialSandboxReset();
-              alert('Trial Sandbox Reset Complete!');
-            }
-          });
+        if (localStorage.getItem('vtel_ui_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        } else {
+          document.documentElement.classList.remove('dark');
         }
-      } catch (modErr) {
-        console.error(`Module ${modId} error:`, modErr);
-        ws.innerHTML = `
-          <div class="surface-card rounded-xl p-6 text-xs space-y-2 border-2 border-rose-300">
-            <div class="font-bold text-rose-600 text-sm">Could not load module: ${modId}</div>
-            <p class="text-slate-600 dark:text-slate-300">${modErr.message}</p>
-          </div>`;
-      }
-    }
+      } catch (e) {}
 
-    const existing = getActiveSession();
-    if (existing && existing.role) {
-      await bootWorkspace(existing);
-    }
-  </script>
-</body>
-</html>
+      function syncThemeLabel() {
+        const lbl = document.getElementById('theme-label');
+        if (lbl) lbl.textContent = document.documentElement.classList.contains('dark') ? 'Daylight' : 'Midnight';
+      }
+      syncThemeLabel();
+
+      window.__vtelToggleTheme = function () {
+        document.documentElement.classList.toggle('dark');
+        try {
+          localStorage.setItem('vtel_ui_theme', document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+        } catch (e) {}
+        syncThemeLabel();
+      };
+
+      // Global modal helpers used by every module
+      window.vtelOpenModal = function (title, bodyHtml) {
+        document.getElementById('global-modal-title').textContent = title || 'Details';
+        document.getElementById('global-modal-body').innerHTML = bodyHtml || '';
+        document.getElementById('global-modal').classList.remove('hidden');
+      };
+      window.vtelCloseModal = function () {
+        document.getElementById('global-modal').classList.add('hidden');
+      };
+      document.getElementById('global-modal-close')?.addEventListener('click', window.vtelCloseModal);
+      document.getElementById('global-modal')?.addEventListener('click', function (e) {
+        if (e.target && e.target.id === 'global-modal') window.vtelCloseModal();
+      });
+
+      // PWA Service Worker & Install Prompt
+      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+        navigator.serviceWorker.register('./sw.js').catch(function () {});
+      }
+      let deferredInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        document.getElementById('btn-install-pwa')?.classList.remove('hidden');
+      });
+      document.getElementById('btn-install-pwa')?.addEventListener('click', async function () {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        document.getElementById('btn-install-pwa')?.classList.add('hidden');
+      });
+
+      // Network indicator
+      function updateNetStatus() {
+        const el = document.getElementById('net-status');
+        if (!el) return;
+        const online = navigator.onLine !== false;
+        el.textContent = online ? 'Online' : 'Offline Mode';
+        el.className = online
+          ? 'px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/90 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 font-semibold'
+          : 'px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 font-semibold';
+      }
+      window.addEventListener('online', async function () {
+        updateNetStatus();
+        try {
+          const outboxMod = await import('./core/outbox.js');
+          if (typeof outboxMod.flushOutbox === 'function') await outboxMod.flushOutbox();
+        } catch (e) {}
+        refreshOutboxBadge();
+      });
+      window.addEventListener('offline', updateNetStatus);
+      updateNetStatus();
+
+      async function refreshOutboxBadge() {
+        try {
+          const outboxMod = await import('./core/outbox.js');
+          const pending = typeof outboxMod.getPendingOutbox === 'function' ? await outboxMod.getPendingOutbox() : [];
+          const badge = document.getElementById('outbox-badge');
+          if (!badge) return;
+          if (Array.isArray(pending) && pending.length > 0) {
+            badge.textContent = pending.length + ' Queued';
+            badge.classList.remove('hidden');
+          } else {
+            badge.classList.add('hidden');
+          }
+        } catch (e) {}
+      }
+
+      // --- NATIVE WEB CRYPTO RFC-6238 TOTP VERIFIER (Zero CDN dependency) ---
+      function base32ToBytes(b32) {
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        const clean = String(b32 || '').replace(/=+$/, '').replace(/\s+/g, '').toUpperCase();
+        let bits = '';
+        for (let i = 0; i < clean.length; i++) {
+          const val = alphabet.indexOf(clean[i]);
+          if (val >= 0) bits += val.toString(2).padStart(5, '0');
+        }
+        const bytes = new Uint8Array(Math.floor(bits.length / 8));
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+        }
+        return bytes;
+      }
+
+      async function verifyTotpCode(secretBase32, userCode, windowSteps = 1) {
+        const code = String(userCode || '').trim();
+        if (!/^\d{6}$/.test(code)) return false;
+        const keyBytes = base32ToBytes(secretBase32);
+        if (!keyBytes.length) return false;
+
+        const cryptoKey = await crypto.subtle.importKey(
+          'raw', keyBytes, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']
+        );
+        const nowCounter = Math.floor(Date.now() / 1000 / 30);
+
+        for (let offset = -windowSteps; offset <= windowSteps; offset++) {
+          const counter = nowCounter + offset;
+          const buf = new ArrayBuffer(8);
+          const view = new DataView(buf);
+          view.setUint32(0, Math.floor(counter / 0x100000000));
+          view.setUint32(4, counter >>> 0);
+
+          const sig = new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, buf));
+          const pos = sig[sig.length - 1] & 0x0f;
+          const binary =
+            ((sig[pos] & 0x7f) << 24) |
+            ((sig[pos + 1] & 0xff) << 16) |
+            ((sig[pos + 2] & 0xff) << 8) |
+            (sig[pos + 3] & 0xff);
+          const otp = String(binary % 1000000).padStart(6, '0');
+          if (otp === code) return true;
+        }
+        return false;
+      }
+
+      // --- DIRECT SUPABASE REST HELPER ---
+      async function supaRest(path, options = {}) {
+        const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
+          method: options.method || 'GET',
+          headers: {
+            apikey: SUPABASE_ANON_KEY,
+            Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+            'Content-Type': 'application/json',
+            ...(options.headers || {})
+          },
+          body: options.body ? JSON.stringify(options.body) : undefined
+        });
+        if (!res.ok) {
+          const errTxt = await res.text();
+          throw new Error('HTTP ' + res.status + ': ' + errTxt);
+        }
+        const txt = await res.text();
+        return txt ? JSON.parse(txt) : null;
+      }
+
+      function saveSession(obj, persistent) {
+        window.__vtelMemSession = obj;
+        try {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify(obj));
+          if (persistent) localStorage.setItem(SESSION_KEY, JSON.stringify(obj));
+          else localStorage.removeItem(SESSION_KEY);
+        } catch (e) {}
+      }
+
+      function readSession() {
+        if (window.__vtelMemSession) return window.__vtelMemSession;
+        try {
+          const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      const FALLBACK_ROLES = {
+        '1111': { role: 'COUNTER', permissions: ['pos', 'stock', 'godowns', 'gst-register'] },
+        '2222': { role: 'ACCOUNTANT', permissions: ['gst-register', 'accounts'] },
+        '3333': { role: 'DELEGATE_ACCOUNTANT', permissions: ['pos', 'stock', 'godowns', 'purchase', 'accounts', 'gst-register', 'reports'] },
+        '1234': { role: 'ADMIN', permissions: ['*'] }
+      };
+
+      const MODULES = [
+        { id: 'pos', label: 'Counter POS', featurePrefix: 'pos.' },
+        { id: 'stock', label: 'Items & Stock Audit', featurePrefix: 'stock.' },
+        { id: 'godowns', label: 'Godowns & Reorder', featurePrefix: 'godowns.' },
+        { id: 'purchase', label: 'Purchases & Bill Edits', featurePrefix: 'purchase.' },
+        { id: 'accounts', label: 'Day Book, Ledger & Excel', featurePrefix: 'accounts.' },
+        { id: 'reports', label: 'Business Health Reports', featurePrefix: 'reports.' },
+        { id: 'gst-register', label: 'GST & Statutory Hub', featurePrefix: 'gst.' },
+        { id: 'settings', label: 'Admin Settings', featurePrefix: null }
+      ];
+
+      let appSettings = {
+        shop_name: 'VTEL',
+        book_scope_mode: 'COMBINED',
+        active_fy: '2026-27'
+      };
+      let catalog = [];
+      let currentModule = 'pos';
+      let currentSettingsTab = 'PROFILE'; // PROFILE | MARGINS | ACCESS | SECURITY
+      let accessRoleTab = 'DELEGATE_ACCOUNTANT';
+      let accessSearch = '';
+      let stopAutoLock = null;
+
+      function getEffectiveScope(session) {
+        if (session?.role === 'ACCOUNTANT') return 'GST_STATUTORY';
+        if (session?.role === 'ADMIN') {
+          return ['GST_STATUTORY', 'NON_GST', 'COMBINED'].includes(appSettings.book_scope_mode)
+            ? appSettings.book_scope_mode
+            : 'COMBINED';
+        }
+        return 'COMBINED';
+      }
+
+      function getFyOptions() {
+        const set = new Set(['2024-25', '2025-26', '2026-27', '2027-28']);
+        if (appSettings.active_fy) set.add(appSettings.active_fy);
+        return Array.from(set).sort();
+      }
+
+      function canAccess(session, modId) {
+        if (!session || !session.role) return false;
+        if (session.role === 'ADMIN') return true;
+        if (modId === 'settings') return false;
+
+        const modDef = MODULES.find((m) => m.id === modId);
+        const featMap = appSettings.role_feature_permissions;
+        if (modDef?.featurePrefix && featMap && Array.isArray(featMap[session.role])) {
+          const allowedByFeat = featMap[session.role].some((k) => String(k).startsWith(modDef.featurePrefix));
+          // Keep delegate_permissions legacy check safe for ACCOUNTANT / COUNTER / DELEGATE
+          if (allowedByFeat) return true;
+          return false;
+        }
+
+        if (session.role === 'COUNTER') return ['pos', 'stock', 'godowns', 'gst-register'].includes(modId);
+        if (session.role === 'ACCOUNTANT') return ['gst-register', 'accounts'].includes(modId);
+        if (session.role === 'DELEGATE_ACCOUNTANT') {
+          const perms = Array.isArray(session.permissions) ? session.permissions : FALLBACK_ROLES['3333'].permissions;
+          return perms.includes(modId) || (modId === 'accounts' && (perms.includes('ledger') || perms.includes('gst-accounts')));
+        }
+        return false;
+      }
+
+      function renderHeaderControls(session) {
+        const shopEl = document.getElementById('header-shop-name');
+        if (shopEl) shopEl.textContent = sanitizeBrand(appSettings.shop_name, 'VTEL');
+
+        const wrap = document.getElementById('header-scope-wrap');
+        if (!wrap || !session) return;
+
+        if (session.role === 'ADMIN') {
+          const mode = getEffectiveScope(session);
+          const fyOpts = getFyOptions();
+          const btnCls = (k) =>
+            k === mode
+              ? 'scope-btn px-2 py-0.5 rounded font-bold bg-indigo-600 text-white border border-indigo-600 transition'
+              : 'scope-btn px-2 py-0.5 rounded font-medium bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-indigo-400 transition';
+
+          wrap.innerHTML = `
+            <div class="inline-flex items-

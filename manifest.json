@@ -1,19 +1,17 @@
 {
-  "name": "VTEL POS & Accounting PWA",
+  "name": "VTEL POS & Accounting",
   "short_name": "VTEL POS",
-  "description": "Counter POS, Dual-Track GST/IT Accounting, Khata & Pawn Management PWA",
+  "description": "VTEL wholesale and retail mobile spares POS, inventory, and accounting PWA.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#020617",
-  "theme_color": "#0f172a",
-  "icons": [
-    {
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "icons": [{
       "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%230f172a'/%3E%3Crect x='24' y='24' width='464' height='464' rx='80' fill='none' stroke='%2310b981' stroke-width='20'/%3E%3Ctext x='256' y='295' font-family='Arial,sans-serif' font-weight='bold' font-size='165' fill='%2310b981' text-anchor='middle'%3EVTEL%3C/text%3E%3Ctext x='256' y='375' font-family='Arial,sans-serif' font-weight='bold' font-size='56' fill='%2394a3b8' text-anchor='middle'%3EPOS v2.0%3C/text%3E%3C/svg%3E",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any maskable"
-    }
-  ]
+    }]
 }
